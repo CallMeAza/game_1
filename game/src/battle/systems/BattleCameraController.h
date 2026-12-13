@@ -30,14 +30,14 @@ namespace battleworld { struct AnchorContext; }
 //                     gaps match. Dead zone fractions and easing live in
 //                     config/UiTuning.h.
 //
-// Target confirmation centers the focused unit; action playback centers the
-// caster and then each target in turn.
+// Target confirmation centers the focused unit; action playback eases to the
+// caster and then to each target in turn.
 //
 // Dialogue beats glide to the speaker. Free-mode dead-zone tracking restores
 // pre-beat framing.
 //
-// update() returns true when the frame used a hard snap, so BattleState can
-// neutralise its between-frame render interpolation for a clean cut.
+// Every beat transition eases. The only hard cut is frameCursor(), which
+// teleports the view when the battle opens.
 class BattleCameraController
 {
 public:
@@ -53,6 +53,7 @@ public:
         Phase phase = Phase::Free;
         bool dialogueActive = false;
         Vec2i speakerTile{-1, -1};
+        int speakerHeight = 0;
         Vec2i cursorTile{-1, -1};
         int cursorTileHeight = 0; // elevation level of the cursor's tile (0 = ground)
         Vec2i casterTile{-1, -1};
@@ -70,12 +71,13 @@ public:
         Vec2f tileSize{0.0f, 0.0f};
     };
 
-    bool update(float dt, Camera &camera, Vec2f viewSize, const Context &ctx);
+    void update(float dt, Camera &camera, Vec2f viewSize, const Context &ctx);
     bool isCenteredOn(const Camera &camera, Vec2f viewSize, Vec2f iso) const;
 
-    // Centres the camera on the cursor's floor surface in one step (clamped to
-    // the map). Called on scene entry, where update() does not run during the
-    // fade-in, so the battle opens on the cursor rather than the map origin.
+    // Teleports the camera onto the cursor's floor surface in one step
+    // (clamped to the map). Called on scene entry, where update() does not run
+    // during the fade-in, so the battle opens on the cursor rather than the map
+    // origin.
     void frameCursor(Camera &camera, Vec2f viewSize, const Context &ctx);
     void startTurnFocus(Vec2i tile, int height, bool cancelOnCursorChange = true);
     void releaseFocusToCursor();
@@ -90,10 +92,9 @@ public:
 #endif
 
 private:
-    bool updateTrack(Camera &camera, Vec2f viewSize, const Context &ctx, float dt);
+    void updateTrack(Camera &camera, Vec2f viewSize, const Context &ctx, float dt);
     void resetBeatState();
 
-    std::optional<Vec2i> m_lastSnappedTile;
     bool m_releaseToCursor = false;
     std::optional<Vec2i> m_turnFocus;
     int m_turnFocusHeight = 0;

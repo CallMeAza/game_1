@@ -611,12 +611,10 @@ void BattleState::updateCamera(float dt)
         m_cameraPhase = BattleCameraController::Phase::Free;
     }
 
-    const bool cameraSnapped = m_battleCamera.update(
+    m_battleCamera.update(
         dt, m_camera,
         m_camera.getViewportSize(),
         makeCameraContext());
-    if (cameraSnapped)
-        m_previousCamera = m_camera; // hard cut: no this-frame render lerp
 }
 
 float BattleState::computeCameraTopExtra(float mapArtTopExtra) const
@@ -645,7 +643,11 @@ BattleCameraController::Context BattleState::makeCameraContext()
     ctx.phase = m_cameraPhase;
     ctx.dialogueActive = m_dialogueController.isActive();
     if (Unit *speaker = m_dialogueController.currentSpeaker())
+    {
         ctx.speakerTile = speaker->getPosition();
+        if (m_battleMap.isValid(ctx.speakerTile.x, ctx.speakerTile.y))
+            ctx.speakerHeight = m_battleMap.at(ctx.speakerTile.x, ctx.speakerTile.y).height;
+    }
     ctx.cursorTile = m_cursor.getPosition();
     if (m_pendingResolution == PendingResolution::EnemyAction && m_pendingActor && !m_enemyActCommitted)
         ctx.cursorTile = m_pendingActor->getPosition();
@@ -678,12 +680,33 @@ BattleCameraController::Context BattleState::makeCameraContext()
     if (confirming)
         ctx.centerOnIso = m_attackResolution.pendingAttack().cameraTarget(
             m_battleMap, m_mapData.tileWidth, m_mapData.tileHeight);
+    else if (m_pendingResolution == PendingResolution::PlayerConfirmedAttack &&
+             m_pendingActor && !m_pendingEnemyAttack.has_value())
+    {
+        // Player action: keep the camera where the player already aimed during
+        // confirmation. Panning to the caster and straight back added a visible
+        // down-then-up reposition without showing anything new.
+        ctx.centerOnIso = m_attackResolution.pendingAttack().cameraTarget(
+            m_battleMap, m_mapData.tileWidth, m_mapData.tileHeight);
+        if (!ctx.centerOnIso)
+            ctx.centerOnIso = battleworld::unitCenterIso(
+                m_battleMap, m_pendingActor->getPosition(),
+                m_mapData.tileWidth, m_mapData.tileHeight);
+    }
     else if ((m_pendingResolution == PendingResolution::PlayerConfirmedAttack ||
               (m_pendingResolution == PendingResolution::ResolvingHits &&
                m_attackResolution.areaEffectActive())) && m_pendingActor)
     {
-        ctx.centerOnIso = battleworld::unitCenterIso(
-            m_battleMap, m_pendingActor->getPosition(), m_mapData.tileWidth, m_mapData.tileHeight);
+        // A single-bloom skill lands on the blast area, so keep the camera
+        // there; an enemy strike keeps the cast beat on the acting unit.
+        if (m_pendingResolution == PendingResolution::ResolvingHits &&
+            m_attackResolution.areaEffectActive())
+            ctx.centerOnIso = m_attackResolution.pendingAttack().cameraTarget(
+                m_battleMap, m_mapData.tileWidth, m_mapData.tileHeight);
+        if (!ctx.centerOnIso)
+            ctx.centerOnIso = battleworld::unitCenterIso(
+                m_battleMap, m_pendingActor->getPosition(),
+                m_mapData.tileWidth, m_mapData.tileHeight);
     }
     else if (m_pendingResolution == PendingResolution::ResolvingHits)
     {
@@ -697,13 +720,7 @@ BattleCameraController::Context BattleState::makeCameraContext()
             ctx.casterTile = caster->getPosition();
     }
     if (ctx.frameActionMidpoint)
-    {
         ctx.focusTile = m_attackResolution.pendingAttack().center();
-        if (m_battleMap.isValid(ctx.casterTile.x, ctx.casterTile.y))
-            ctx.casterHeight = m_battleMap.at(ctx.casterTile.x, ctx.casterTile.y).height;
-        if (m_battleMap.isValid(ctx.focusTile.x, ctx.focusTile.y))
-            ctx.focusHeight = m_battleMap.at(ctx.focusTile.x, ctx.focusTile.y).height;
-    }
 
     if (ctx.phase == BattleCameraController::Phase::ResolutionCast ||
         ctx.phase == BattleCameraController::Phase::ResolutionTrack)
@@ -728,6 +745,14 @@ BattleCameraController::Context BattleState::makeCameraContext()
                                pendingSkill->second.castOncePerArea;
         }
     }
+
+    // Resolution beats must frame the unit at its real elevation. A bare tile
+    // anchor sits half a tile (plus the unit float) lower, which made the
+    // camera dip and then climb back when the beat handed over.
+    if (m_battleMap.isValid(ctx.casterTile.x, ctx.casterTile.y))
+        ctx.casterHeight = m_battleMap.at(ctx.casterTile.x, ctx.casterTile.y).height;
+    if (m_battleMap.isValid(ctx.focusTile.x, ctx.focusTile.y))
+        ctx.focusHeight = m_battleMap.at(ctx.focusTile.x, ctx.focusTile.y).height;
 
     return ctx;
 }
@@ -905,60 +930,68 @@ bool BattleState::maybeShowTutorialTip(TutorialTip tip)
     if (!m_request.tutorial)
         return false;
 
-    const char *text = nullptr;
+    std::vector<DialogWindow::Line> lines;
+    const auto addLine = [&lines](const char *text)
+    {
+        lines.push_back(DialogWindow::Line{.speaker = "Tutorial", .text = text});
+    };
+
     switch (tip)
     {
     case TutorialTip::Deploy:
         if (m_tutorialDeployTipShown)
             return false;
         m_tutorialDeployTipShown = true;
-        text = "Deployment — place your unit on a highlighted tile, then press Esc and choose Start Battle.";
+        addLine("Deployment — place your unit on a highlighted tile, then press Esc and choose Start Battle.");
         break;
     case TutorialTip::Welcome:
         // Deliberately does NOT say "press Enter on your unit" — discovering that
         // is the point of the first real turn. The enemy opens the duel, so by
         // the time control arrives the player already knows which unit is theirs.
-        text = "Follow the tips — they appear as you act. The unit acting now is on the left; the Turn Queue on the right shows who moves next. Move the cursor with the arrow keys, and dismiss each tip with Enter or Space.";
+        // Split over two prompts: the opening tip used to overflow the dialog
+        // box and lose its last line.
+        addLine("Follow the tips — they appear as you act. The unit acting now is on the left; the Turn Queue on the right shows who moves next.");
+        addLine("Move the cursor with the arrow keys, and dismiss each tip with Enter or Space.");
         break;
     case TutorialTip::ActionMenu:
         if (m_tipActionMenuShown)
             return false;
         m_tipActionMenuShown = true;
-        text = "Your unit's turn. Pick one: Move, Attack, Skills, Defend, Wait. Accept confirms, Esc backs out.";
+        addLine("Your unit's turn. Pick one: Move, Attack, Skills, Defend, Wait. Accept confirms, Esc backs out.");
         break;
     case TutorialTip::Move:
         if (m_tipMoveShown)
             return false;
         m_tipMoveShown = true;
-        text = "Move — any highlighted tile is in range. Accept walks there; opening the menu undoes a move.";
+        addLine("Move — any highlighted tile is in range. Accept walks there; opening the menu undoes a move.");
         break;
     case TutorialTip::Attack:
         if (m_tipAttackShown)
             return false;
         m_tipAttackShown = true;
-        text = "Attack — the highlighted area is your reach. Advance onto an enemy and confirm the strike.";
+        addLine("Attack — the highlighted area is your reach. Advance onto an enemy and confirm the strike.");
         break;
     case TutorialTip::Defend:
         if (m_tipDefendShown)
             return false;
         m_tipDefendShown = true;
-        text = "Defend — your unit hunkers down and takes far less damage until its next turn.";
+        addLine("Defend — your unit hunkers down and takes far less damage until its next turn.");
         break;
     case TutorialTip::Wait:
         if (m_tipWaitShown)
             return false;
         m_tipWaitShown = true;
-        text = "Wait — end your turn. Choose a facing with the arrows, then confirm with Accept.";
+        addLine("Wait — end your turn. Choose a facing with the arrows, then confirm with Accept.");
         break;
     case TutorialTip::Skill:
         if (m_tipSkillShown)
             return false;
         m_tipSkillShown = true;
-        text = "Skills — special moves that cost MP. Pick one, aim like an attack, and confirm.";
+        addLine("Skills — special moves that cost MP. Pick one, aim like an attack, and confirm.");
         break;
     }
 
-    if (!text)
+    if (lines.empty())
         return false;
 
     m_uiManager.popById(WindowId::BattleDialog);
@@ -968,7 +1001,7 @@ bool BattleState::maybeShowTutorialTip(TutorialTip tip)
     // so a unit-detail window still open from deployment can't show a portrait
     // behind the text.
     dialog->setBlockRenderBelow(true);
-    dialog->start({DialogWindow::Line{.speaker = "Tutorial", .text = text}});
+    dialog->start(std::move(lines));
     return true;
 }
 

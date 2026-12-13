@@ -28,11 +28,6 @@ namespace
         return std::max(camera.getZoom(), 0.0001f) * camera.getRenderScale();
     }
 
-    [[nodiscard]] Vec2f isoOf(Vec2i tile, Vec2f tileSize)
-    {
-        return tileToIso(tile, static_cast<int>(tileSize.x), static_cast<int>(tileSize.y));
-    }
-
     // Camera offset that puts an iso-space point in the middle of the play field.
     [[nodiscard]] Vec2f offsetCentredOn(const Camera &camera, Vec2f viewSize, Vec2f iso)
     {
@@ -128,19 +123,27 @@ namespace
         return from + Vec2f{x / z, y / z};
     }
 
-    void glideTo(Camera &camera, Vec2f viewSize, Vec2f tileSize, Vec2i tile, float dt)
+    // Resolution beats frame a UNIT, not a bare grid anchor: the elevation
+    // offset must match startTurnFocus()/centerOnIso, otherwise the camera
+    // drops by (height + 1) half-tiles for a frame and then climbs back.
+    // Uses the same easing as turn focus so beat hand-offs (caster→target→actor)
+    // have consistent motion with no velocity kinks.
+    void glideTo(Camera &camera, Vec2f viewSize, Vec2f tileSize, Vec2i tile, float height,
+                 float dt)
     {
-        camera.trackTarget(isoOf(tile, tileSize), viewSize, dt);
-        camera.clampToBounds(Camera::SmallMapFit::Frame);
+        const Vec2f iso = battleworld::unitCenterIso(tile, tileSize, height);
+        easeOffsetTo(camera, offsetCentredOn(camera, viewSize, iso), dt, kEaseTau);
     }
 
-    void snapTo(Camera &camera, Vec2f viewSize, Vec2f tileSize, Vec2i tile)
+    // The ONLY deliberate hard cut. Everything else eases; call this when the
+    // view genuinely must jump (scene entry), never for a beat hand-off.
+    void teleportTo(Camera &camera, Vec2f viewSize, Vec2f iso)
     {
-        setClampedOffset(camera, offsetCentredOn(camera, viewSize, isoOf(tile, tileSize)));
+        setClampedOffset(camera, offsetCentredOn(camera, viewSize, iso));
     }
 } // namespace
 
-bool BattleCameraController::update(float dt, Camera &camera, Vec2f viewSize,
+void BattleCameraController::update(float dt, Camera &camera, Vec2f viewSize,
                                     const Context &ctx)
 {
     if (!ctx.followMovement)
@@ -152,8 +155,9 @@ bool BattleCameraController::update(float dt, Camera &camera, Vec2f viewSize,
     {
         m_lastMovementIso.reset();
         if (isValid(ctx.speakerTile))
-            glideTo(camera, viewSize, ctx.tileSize, ctx.speakerTile, dt);
-        return false;
+            glideTo(camera, viewSize, ctx.tileSize, ctx.speakerTile,
+                    static_cast<float>(ctx.speakerHeight), dt);
+        return;
     }
 
     if (ctx.followMovement)
@@ -167,7 +171,7 @@ bool BattleCameraController::update(float dt, Camera &camera, Vec2f viewSize,
         easeOffsetToAxes(camera, offsetCentredOn(camera, viewSize, iso), dt,
                          Tuning::Camera::kFollowTauHorizontal,
                          Tuning::Camera::kFollowSmoothingK);
-        return false;
+        return;
     }
 
     if (m_turnFocus && (ctx.phase != Phase::Free || ctx.frameActionMidpoint || ctx.centerOnIso ||
@@ -179,7 +183,7 @@ bool BattleCameraController::update(float dt, Camera &camera, Vec2f viewSize,
         const Vec2f iso = battleworld::unitCenterIso(
             *m_turnFocus, ctx.tileSize, static_cast<float>(m_turnFocusHeight));
         easeOffsetTo(camera, offsetCentredOn(camera, viewSize, iso), dt, kEaseTau);
-        return false;
+        return;
     }
 
     if (ctx.centerOnIso)
@@ -218,7 +222,7 @@ bool BattleCameraController::update(float dt, Camera &camera, Vec2f viewSize,
         m_selectionElapsed = std::min(m_selectionElapsed + std::max(dt, 0.0f), m_selectionDuration);
         const float progress = m_selectionElapsed / m_selectionDuration;
         camera.setOffset(m_selectionStart + (target - m_selectionStart) * easeInOut(progress));
-        return false;
+        return;
     }
 
     if (ctx.frameActionMidpoint && isValid(ctx.casterTile) && isValid(ctx.focusTile))
@@ -228,38 +232,38 @@ bool BattleCameraController::update(float dt, Camera &camera, Vec2f viewSize,
         const Vec2f target = battleworld::tileSurfaceIso(
             ctx.focusTile, ctx.tileSize, static_cast<float>(ctx.focusHeight));
         easeOffsetTo(camera, offsetCentredOn(camera, viewSize, (caster + target) * 0.5f), dt);
-        return false;
+        return;
     }
 
     switch (ctx.phase)
     {
     case Phase::ResolutionCast:
         if (isValid(ctx.casterTile))
-            glideTo(camera, viewSize, ctx.tileSize, ctx.casterTile, dt);
-        return false;
+            glideTo(camera, viewSize, ctx.tileSize, ctx.casterTile,
+                    static_cast<float>(ctx.casterHeight), dt);
+        return;
 
     case Phase::ResolutionTrack:
-        return updateTrack(camera, viewSize, ctx, dt);
+        updateTrack(camera, viewSize, ctx, dt);
+        return;
 
     case Phase::Free:
         break;
     }
 
-    m_lastSnappedTile.reset();
     if (!isValid(ctx.cursorTile))
-        return false;
+        return;
 
     if (ctx.centerCursor)
     {
         const Vec2f iso = battleworld::tileSurfaceIso(
             ctx.cursorTile, ctx.tileSize, static_cast<float>(ctx.cursorTileHeight));
         easeOffsetTo(camera, offsetCentredOn(camera, viewSize, iso), dt, kEaseTau, false);
-        return false;
+        return;
     }
 
     if (easeOffsetTo(camera, deadZoneTarget(camera, viewSize, ctx, camera.getOffset()), dt))
         m_releaseToCursor = false;
-    return false;
 }
 
 bool BattleCameraController::isCenteredOn(const Camera &camera, Vec2f viewSize, Vec2f iso) const
@@ -382,36 +386,33 @@ void BattleCameraController::frameCursor(Camera &camera, Vec2f viewSize, const C
     if (!isValid(ctx.cursorTile))
         return;
 
-    // Centre on the cursor's floor surface (lifted by its height), like the
-    // dead zone measures it; the clamp holds it inside the map.
+    // Scene entry is the one moment the view may jump: open centered on the
+    // cursor's floor surface (lifted by its height), clamped to the map.
     const Vec2f iso = battleworld::tileSurfaceIso(
         ctx.cursorTile, ctx.tileSize, static_cast<float>(ctx.cursorTileHeight));
-    setClampedOffset(camera, offsetCentredOn(camera, viewSize, iso));
+    teleportTo(camera, viewSize, iso);
 }
 
-bool BattleCameraController::updateTrack(Camera &camera, Vec2f viewSize, const Context &ctx,
+void BattleCameraController::updateTrack(Camera &camera, Vec2f viewSize, const Context &ctx,
                                          float dt)
 {
     // Target-all / single-bloom casts keep the camera on the caster.
     if (ctx.stayOnCaster && isValid(ctx.casterTile))
     {
-        glideTo(camera, viewSize, ctx.tileSize, ctx.casterTile, dt);
-        return false;
+        glideTo(camera, viewSize, ctx.tileSize, ctx.casterTile,
+                static_cast<float>(ctx.casterHeight), dt);
+        return;
     }
 
-    // Cut to each new hit target as the hit index advances.
-    if (isValid(ctx.focusTile) && ctx.focusTile != m_lastSnappedTile)
-    {
-        m_lastSnappedTile = ctx.focusTile;
-        snapTo(camera, viewSize, ctx.tileSize, ctx.focusTile);
-        return true;
-    }
-    return false;
+    // Ease between hit targets instead of cutting: a beat hand-off (including
+    // the final return to the actor) must never teleport the view.
+    if (isValid(ctx.focusTile))
+        glideTo(camera, viewSize, ctx.tileSize, ctx.focusTile,
+                static_cast<float>(ctx.focusHeight), dt);
 }
 
 void BattleCameraController::resetBeatState()
 {
-    m_lastSnappedTile.reset();
     m_releaseToCursor = false;
     m_turnFocus.reset();
     m_lastMovementIso.reset();

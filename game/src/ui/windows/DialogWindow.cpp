@@ -101,7 +101,11 @@ void DialogWindow::render(Renderer *renderer) const
     // reflow while the typewriter effect reveals characters.
     const TextBlock::Layout fullLayout =
         TextBlock::measure(*renderer, {TextBlock::Line{m_font, line.text, UITheme::Text}}, textW, kLineSpacing);
-    const float h = std::max(140.0f, 14.0f + speakerH + fullLayout.height());
+    // 6 px above + 10 px below the text, plus the speaker band, with 2 px of
+    // slack so the measured final row is never clipped. The old 14 px top
+    // padding left the text area shorter than the block, so a long tip could
+    // end mid-sentence.
+    const float h = std::max(140.0f, 18.0f + speakerH + fullLayout.height());
     const float y = GameConstants::VIEW_H - h - 30.0f;
 
     renderer->setBlendMode(Renderer::BlendMode::Blend);

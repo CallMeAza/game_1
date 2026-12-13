@@ -18,6 +18,7 @@
 #include "inventory/GearCatalog.h"
 #include "renderer/BattleLayout.h"
 #include "renderer/BattleRenderer.h"
+#include "renderer/BattleWorldProjection.h"
 #include "systems/AudioManager.h"
 #include "systems/QuestLog.h"
 #include "systems/PartyContext.h"
@@ -165,13 +166,12 @@ namespace
     {
         BattleDefinition battle;
         battle.events = {
-            BattleEvent{.trigger = BattleTriggerType::OnTurnStart, .once = true,
-                        .actions = {BattleEventAction{.type = BattleActionType::GiveReward, .value = 1}}},
-            BattleEvent{.trigger = BattleTriggerType::OnTurnEnd, .minTurn = 3,
-                        .actions = {BattleEventAction{.type = BattleActionType::GiveReward, .value = 10}}}};
+            BattleEvent{.trigger = BattleTriggerType::OnTurnStart, .once = true, .actions = {BattleEventAction{.type = BattleActionType::GiveReward, .value = 1}}},
+            BattleEvent{.trigger = BattleTriggerType::OnTurnEnd, .minTurn = 3, .actions = {BattleEventAction{.type = BattleActionType::GiveReward, .value = 10}}}};
         int rewards = 0;
         BattleEventSystem events;
-        const auto callbacks = BattleEventSystem::Callbacks{.giveRewardXp = [&rewards](int xp) { rewards += xp; }};
+        const auto callbacks = BattleEventSystem::Callbacks{.giveRewardXp = [&rewards](int xp)
+                                                            { rewards += xp; }};
         events.initialize(battle, callbacks);
         events.setTurn(3);
         events.emit(BattleTriggerType::OnTurnStart);
@@ -234,8 +234,7 @@ namespace
         bad.partyMemberIds = {9001};
         bad.inventoryJson = {
             {"capacity", 65536},
-            {"stacks", nlohmann::json::array({
-                           nlohmann::json{{"itemId", 65535u}, {"quantity", 1u}}})}};
+            {"stacks", nlohmann::json::array({nlohmann::json{{"itemId", 65535u}, {"quantity", 1u}}})}};
         require(!ctx.applyCampaign(bad), "invalid inventory unexpectedly loaded");
         require(ctx.gold() == 777, "failed campaign load changed gold");
         require(ctx.roster().units().size() == beforeUnits.size() &&
@@ -246,8 +245,7 @@ namespace
         require(ctx.questLog().toJson() == beforeQuests, "failed campaign load changed quests");
 
         bad.inventoryJson = {{"capacity", 1u},
-                             {"stacks", nlohmann::json::array({
-                                            nlohmann::json{{"itemId", 1u}, {"quantity", 2u}}})}};
+                             {"stacks", nlohmann::json::array({nlohmann::json{{"itemId", 1u}, {"quantity", 2u}}})}};
         require(!ctx.applyCampaign(bad), "campaign accepted over-capacity inventory");
         require(ctx.gold() == 777 && ctx.inventory().toJson() == beforeInventory,
                 "over-capacity load changed campaign");
@@ -333,7 +331,7 @@ namespace
         CampaignSave result;
         const nlohmann::json bad = {
             {"roster", nlohmann::json::array({{{"instanceId", "not-an-integer"},
-                                                {"templatePath", "assets/units/aria.json"}}})}};
+                                               {"templatePath", "assets/units/aria.json"}}})}};
         require(!campaignFromJson(bad, result), "malformed campaign payload was accepted");
         nlohmann::json battle = bad;
         battle["battle"] = nlohmann::json::object();
@@ -341,11 +339,11 @@ namespace
         require(!battleFromJson(battle, result, payload), "malformed battle payload was accepted");
         const nlohmann::json exhausted = {
             {"roster", nlohmann::json::array({{{"instanceId", std::numeric_limits<int>::max()},
-                                                {"templatePath", "assets/units/aria.json"}}})}};
+                                               {"templatePath", "assets/units/aria.json"}}})}};
         require(!campaignFromJson(exhausted, result), "campaign accepted exhausted roster ID");
         nlohmann::json oversizedId = {
             {"roster", nlohmann::json::array({{{"instanceId", 4294967297ULL},
-                                                {"templatePath", "assets/units/aria.json"}}})}};
+                                               {"templatePath", "assets/units/aria.json"}}})}};
         require(!campaignFromJson(oversizedId, result), "campaign truncated oversized roster ID");
         oversizedId["battle"] = nlohmann::json::object();
         require(!battleFromJson(oversizedId, result, payload), "battle save truncated oversized roster ID");
@@ -377,20 +375,18 @@ namespace
                     "save accepted invalid party ID");
         }
         const nlohmann::json duplicateSkill = {
-            {"roster", nlohmann::json::array({
-                           {{"instanceId", 1},
-                            {"templatePath", "assets/units/aria.json"},
-                            {"skills", {{"learned", {{"slash", 1}}},
-                                        {"equipped", {{"active", nlohmann::json::array({"slash", "slash"})}}}}}}})}};
+            {"roster", nlohmann::json::array({{{"instanceId", 1},
+                                               {"templatePath", "assets/units/aria.json"},
+                                               {"skills", {{"learned", {{"slash", 1}}}, {"equipped", {{"active", nlohmann::json::array({"slash", "slash"})}}}}}}})}};
         require(!campaignFromJson(duplicateSkill, result), "campaign silently discarded duplicate equipped skill");
         const nlohmann::json missingTemplate = {
             {"roster", nlohmann::json::array({{{"instanceId", 1},
-                                                {"templatePath", "assets/units/missing_legacy_unit.json"}}})}};
+                                               {"templatePath", "assets/units/missing_legacy_unit.json"}}})}};
         require(!campaignFromJson(missingTemplate, result), "legacy save guessed a class for a missing template");
         nlohmann::json invalidClass = {
             {"roster", nlohmann::json::array({{{"instanceId", 1},
-                                                {"templatePath", "assets/units/aria.json"},
-                                                {"baseClass", 999}}})}};
+                                               {"templatePath", "assets/units/aria.json"},
+                                               {"baseClass", 999}}})}};
         require(!campaignFromJson(invalidClass, result), "campaign accepted unknown roster class");
         invalidClass["roster"][0]["baseClass"] = 0;
         invalidClass["roster"][0]["skills"] = {{"baseClass", 999}};
@@ -398,7 +394,7 @@ namespace
         invalidClass["roster"][0]["skills"] = {{"promotion", 999}};
         require(!campaignFromJson(invalidClass, result), "campaign accepted unknown promotion");
         invalidClass["roster"][0]["skills"] = {{"baseClass", static_cast<int>(BaseClass::Soldier)},
-                                                {"promotion", static_cast<int>(PromotionClass::Fencer)}};
+                                               {"promotion", static_cast<int>(PromotionClass::Fencer)}};
         require(!campaignFromJson(invalidClass, result), "campaign accepted promotion from a different class");
         invalidClass["roster"][0]["skills"] = {{"promotion", 1.5}};
         require(!campaignFromJson(invalidClass, result), "campaign accepted fractional promotion");
@@ -455,8 +451,7 @@ namespace
         save.roster.front().skills.restore(BaseClass::Soldier, PromotionClass::None, {{"slash", 1}}, {}, {"slash"}, {});
         require(!ctx.applyCampaign(save), "campaign accepted skill in the wrong slot category");
         save.roster.front().skills.restore(BaseClass::Scout, PromotionClass::None,
-                                           {{"slash", 1}, {"fireball", 1}, {"valor", 1}, {"sunder", 1},
-                                            {"venom_strike", 1}, {"thunder_jolt", 1}},
+                                           {{"slash", 1}, {"fireball", 1}, {"valor", 1}, {"sunder", 1}, {"venom_strike", 1}, {"thunder_jolt", 1}},
                                            {"slash", "fireball", "valor", "sunder", "venom_strike", "thunder_jolt"}, {}, {});
         require(!ctx.applyCampaign(save), "campaign accepted too many equipped skills");
         save.roster.front().skills.restore(BaseClass::Soldier, PromotionClass::None, {{"slash", 2}}, {"slash"}, {}, {});
@@ -609,10 +604,8 @@ namespace
     void testLootWindowAllowsReplacingAnUnequippedDuplicate()
     {
         GearCatalog catalog;
-        ItemDefinition spare{.id = 1, .key = "spare_sword", .displayName = "Spare Sword",
-                             .stackable = false, .maxStackSize = 1};
-        ItemDefinition offered{.id = 2, .key = "offered_shield", .displayName = "Offered Shield",
-                               .stackable = false, .maxStackSize = 1};
+        ItemDefinition spare{.id = 1, .key = "spare_sword", .displayName = "Spare Sword", .stackable = false, .maxStackSize = 1};
+        ItemDefinition offered{.id = 2, .key = "offered_shield", .displayName = "Offered Shield", .stackable = false, .maxStackSize = 1};
         require(catalog.add(std::make_unique<Sword>(spare)) &&
                     catalog.add(std::make_unique<Shield>(offered)),
                 "could not create loot-window test gear");
@@ -689,18 +682,16 @@ namespace
         unit->level = 1;
         unit->exp = 80;
         unit->skillPoints = std::numeric_limits<int>::max();
-        require(ctx.questLog().fromJson({{"pendingXp", {{{"rosterId", id}, {"amount", 30}},
-                                                        {{"rosterId", id}, {"amount", 1}}}}}),
+        require(ctx.questLog().fromJson({{"pendingXp", {{{"rosterId", id}, {"amount", 30}}, {{"rosterId", id}, {"amount", 1}}}}}),
                 "pending experience could not be loaded");
         require(ctx.claimPendingRewards() == 0 && unit->level == 1 && unit->exp == 80,
                 "unclaimable experience changed progression");
         const auto saved = ctx.questLog().toJson();
-        for (const auto &bad : nlohmann::json::array({
-                 nlohmann::json{{"rosterId", id}, {"amount", 0}},
-                 nlohmann::json{{"rosterId", id}, {"amount", 1.5}},
-                 nlohmann::json{{"rosterId", -1}, {"amount", 1}},
-                 nlohmann::json{{"rosterId", id}, {"amount", 4294967296ULL}},
-                 nlohmann::json{{"rosterId", id}}}))
+        for (const auto &bad : nlohmann::json::array({nlohmann::json{{"rosterId", id}, {"amount", 0}},
+                                                      nlohmann::json{{"rosterId", id}, {"amount", 1.5}},
+                                                      nlohmann::json{{"rosterId", -1}, {"amount", 1}},
+                                                      nlohmann::json{{"rosterId", id}, {"amount", 4294967296ULL}},
+                                                      nlohmann::json{{"rosterId", id}}}))
         {
             auto malformed = saved;
             malformed["pendingXp"] = nlohmann::json::array({bad});
@@ -741,19 +732,19 @@ namespace
             original << "old-save";
         }
         const bool ok = writeAtomically(path, "new-save",
-                                         [](const fs::path &output, const std::string &)
-                                         {
-                                             std::ofstream partial(output, std::ios::binary | std::ios::trunc);
-                                             partial << "partial";
-                                             return false;
-                                         });
+                                        [](const fs::path &output, const std::string &)
+                                        {
+                                            std::ofstream partial(output, std::ios::binary | std::ios::trunc);
+                                            partial << "partial";
+                                            return false;
+                                        });
         const bool incompleteOk = writeAtomically(path, "new-save",
-                                                   [](const fs::path &output, const std::string &)
-                                                   {
-                                                       std::ofstream partial(output, std::ios::binary | std::ios::trunc);
-                                                       partial << "partial";
-                                                       return true;
-                                                   });
+                                                  [](const fs::path &output, const std::string &)
+                                                  {
+                                                      std::ofstream partial(output, std::ios::binary | std::ios::trunc);
+                                                      partial << "partial";
+                                                      return true;
+                                                  });
         std::ifstream saved(path, std::ios::binary);
         const std::string contents((std::istreambuf_iterator<char>(saved)), std::istreambuf_iterator<char>());
         saved.close();
@@ -840,7 +831,8 @@ namespace
         first->skillPoints = 5;
         require(first->skills.learnOrUpgrade("slash", first->skillPoints) &&
                     first->skills.learnOrUpgrade("slash", first->skillPoints) &&
-                    first->skills.equip("slash"), "could not prepare first saved build");
+                    first->skills.equip("slash"),
+                "could not prepare first saved build");
         first->skills.setClass(BaseClass::Soldier, PromotionClass::Knight);
         first->level = 41;
         second->skillPoints = 3;
@@ -920,10 +912,8 @@ namespace
                     second->skills.levelOf("heal") == 1 && second->skills.isEquipped("heal"),
                 "distinct saved builds changed during campaign reload");
         BattleSession battle;
-        battle.init({UnitSpawn{.unitFilePath = first->templatePath, .startPos = Vec2i{0, 0},
-                               .rosterInstanceId = firstId},
-                     UnitSpawn{.unitFilePath = second->templatePath, .startPos = Vec2i{1, 0},
-                               .rosterInstanceId = secondId}});
+        battle.init({UnitSpawn{.unitFilePath = first->templatePath, .startPos = Vec2i{0, 0}, .rosterInstanceId = firstId},
+                     UnitSpawn{.unitFilePath = second->templatePath, .startPos = Vec2i{1, 0}, .rosterInstanceId = secondId}});
         const auto &battleUnits = battle.getUnits();
         require(battleUnits.size() == 2 && battleUnits[0].getSkillProgression().levelOf("slash") == 2 &&
                     std::count(battleUnits[0].getSkillIds().begin(), battleUnits[0].getSkillIds().end(), "slash") == 1 &&
@@ -954,9 +944,11 @@ namespace
                     ctx.completeQuestsForNode(5, false).empty(),
                 "completed reach quest did not survive reload exactly once");
         require(ctx.inventory().remove(1, 1) && ctx.claimPendingLoot(0) &&
-                    ctx.inventory().quantity(1) == 1, "first pending loot was not claimed");
+                    ctx.inventory().quantity(1) == 1,
+                "first pending loot was not claimed");
         require(ctx.inventory().remove(1, 1) && ctx.claimPendingLoot(0) &&
-                    ctx.inventory().quantity(2) == 1, "second pending loot was not claimed");
+                    ctx.inventory().quantity(2) == 1,
+                "second pending loot was not claimed");
         require(ctx.questLog().pendingRewards() == std::vector<std::string>{"unknown_item"} &&
                     !ctx.claimPendingLoot(0) && ctx.discardPendingLoot(0) &&
                     ctx.questLog().pendingRewards().empty(),
@@ -1531,6 +1523,48 @@ namespace
                 "map bounds prevented playback readiness");
     }
 
+    void testResolutionTrackEasesInsteadOfCutting()
+    {
+        Camera camera;
+        const Vec2f view{640.f, 360.f};
+        camera.setTileSize(64, 32);
+        camera.setMapSize(100, 100);
+        camera.setViewportSize(view);
+        camera.setMapBoundsMargin(Vec2f{0.f, 0.f});
+        BattleCameraController controller;
+        BattleCameraController::Context ctx;
+        ctx.tileSize = Vec2f{64.f, 32.f};
+        ctx.cursorTile = Vec2i{50, 50};
+        controller.frameCursor(camera, view, ctx);
+
+        ctx.phase = BattleCameraController::Phase::ResolutionTrack;
+        ctx.casterTile = Vec2i{50, 50};
+        ctx.focusTile = Vec2i{56, 50};
+        for (int i = 0; i < 180; ++i)
+            controller.update(1.f / 60.f, camera, view, ctx);
+        require(controller.isCenteredOn(
+                    camera, view,
+                    battleworld::unitCenterIso(ctx.focusTile, ctx.tileSize, 0.f)),
+                "resolution beat did not reach its hit target");
+
+        // Hand the beat back to the actor (the moment the old code cut).
+        // One frame must start easing, not teleport the view.
+        const Vec2f before = camera.getOffset();
+        const Vec2f actorIso =
+            battleworld::unitCenterIso(ctx.casterTile, ctx.tileSize, 0.f);
+        ctx.focusTile = ctx.casterTile;
+        controller.update(1.f / 60.f, camera, view, ctx);
+        require(camera.getOffset() != before,
+                "beat hand-off did not start easing toward the actor");
+        require(!controller.isCenteredOn(camera, view, actorIso),
+                "beat hand-off teleported to the actor");
+
+        for (int i = 0; i < 180; ++i)
+            controller.update(1.f / 60.f, camera, view, ctx);
+        require(controller.isCenteredOn(camera, view, actorIso),
+                "beat hand-off never settled on the actor");
+    }
+
     void testMovementCameraFollow()
     {
         Camera camera;
@@ -1677,10 +1711,13 @@ namespace
         pending.begin(&caster, Vec2i{1, 0}, nullptr, &areaSkill, areaRule, grid, map,
                       {&enemy, &ally});
         require(pending.targets().size() == 2, "area skill missed nearby units");
+        // Aiming frames the aim tile at unit center (the cast and hit beats use
+        // the same height), not at the lower walkable floor surface.
         const auto areaOverview = pending.cameraTarget(map, 64, 32);
-        require(areaOverview && std::abs(areaOverview->x - 32.f) < 0.01f &&
-                    std::abs(areaOverview->y - 16.f) < 0.01f,
-                "area targeting did not start at the aim tile");
+        const Vec2f aimTile = battleworld::unitCenterIso(map, Vec2i{1, 0}, 64, 32);
+        require(areaOverview && std::abs(areaOverview->x - aimTile.x) < 0.01f &&
+                    std::abs(areaOverview->y - aimTile.y) < 0.01f,
+                "area targeting did not frame the aim tile like a unit");
         require(pending.focusedTarget() == &ally, "unit on area aim tile was not first");
         pending.cycleFocus(1);
         const auto areaCenter = pending.focusedTargetCenter(map, 64, 32);
@@ -1693,7 +1730,6 @@ namespace
                       {&ally, &enemy});
         require(pending.focusedTarget() == &ally, "empty area aim did not prioritize the nearest unit");
     }
-
 
     void testEnemyPlansBasicAttacksOnly()
     {
@@ -1788,13 +1824,6 @@ namespace
                 "enemy target changed when equivalent units were reordered");
     }
 
-
-
-
-
-
-
-
     void testEnemyMovementTieUsesStableTileOrder()
     {
         Grid grid(4, 4);
@@ -1848,7 +1877,8 @@ namespace
             }
             return neighbors;
         };
-        rules.moveCost = [&grid](Vec2i from, Vec2i to) { return grid.getMoveCost(from, to); };
+        rules.moveCost = [&grid](Vec2i from, Vec2i to)
+        { return grid.getMoveCost(from, to); };
         const auto path = Pathfinder::findPath(grid, PathRequest{Vec2i{0, 0}, Vec2i{3, 1}}, rules);
         require(!path.empty() && path.front() == Vec2i{0, 0} && path.back() == Vec2i{3, 1},
                 "weighted reachable tile had no path");
@@ -1901,7 +1931,8 @@ namespace
         Unit *moving = context.session.getUnitPtrs().front();
         context.grid.getTile(Vec2i{0, 0}).occupied = true;
         int completions = 0;
-        state.beginUnitWalk(moving, Vec2i{3, 1}, false, [&completions]() { ++completions; });
+        state.beginUnitWalk(moving, Vec2i{3, 1}, false, [&completions]()
+                            { ++completions; });
         require(moving->getPosition() == Vec2i{3, 1} && moving->getMoveRangeLeft() == 0 &&
                     !context.grid.getTile(Vec2i{0, 0}).occupied && context.grid.getTile(Vec2i{3, 1}).occupied,
                 "battle walk did not commit the weighted move and occupancy");
@@ -1917,7 +1948,8 @@ namespace
         animation.update(10.f);
         require(!animation.isAnimating() && completions == 1,
                 "battle walk did not finish exactly once");
-        state.beginUnitWalk(moving, Vec2i{0, 0}, false, [&completions]() { ++completions; });
+        state.beginUnitWalk(moving, Vec2i{0, 0}, false, [&completions]()
+                            { ++completions; });
         require(moving->getPosition() == Vec2i{3, 1} && moving->getMoveRangeLeft() == 0 &&
                     context.grid.getTile(Vec2i{3, 1}).occupied && completions == 2 &&
                     !animation.isAnimating(),
@@ -1935,7 +1967,8 @@ namespace
                               UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{1, 0}, .team = 2}});
         moving = context.session.getUnitPtrs().front();
         require(!MovementCommitSystem::commitMovement(context.session, context.grid, context.battleMap,
-                                                       moving, Vec2i{2, 0}).valid,
+                                                      moving, Vec2i{2, 0})
+                     .valid,
                 "ordinary movement passed through an enemy");
         Gear teleportGear(ItemDefinition{}, GearSlot::Accessory, false, WeaponHandedness::OneHanded,
                           false, AccessorySubtype::Shoes, {}, GearSpecialEffect::TeleportMovement);
@@ -1943,11 +1976,13 @@ namespace
         teleportLoadout.slots[static_cast<std::size_t>(GearSlot::Accessory)] = &teleportGear;
         moving->setResolvedEquipmentLoadout(teleportLoadout);
         require(!MovementCommitSystem::commitMovement(context.session, context.grid, context.battleMap,
-                                                       moving, Vec2i{1, 0}).valid,
+                                                      moving, Vec2i{1, 0})
+                     .valid,
                 "teleport movement landed on an enemy");
         context.grid.getTile(Vec2i{0, 0}).occupied = true;
         const int beforeTeleport = moving->getMoveRangeLeft();
-        state.beginUnitWalk(moving, Vec2i{2, 0}, false, [&completions]() { ++completions; });
+        state.beginUnitWalk(moving, Vec2i{2, 0}, false, [&completions]()
+                            { ++completions; });
         require(moving->getPosition() == Vec2i{2, 0} && moving->getMoveRangeLeft() == beforeTeleport - 2 &&
                     !context.grid.getTile(Vec2i{0, 0}).occupied && context.grid.getTile(Vec2i{2, 0}).occupied &&
                     completions == 3 && !animation.isAnimating(),
@@ -1959,12 +1994,13 @@ namespace
         Unit *blocker = context.session.getUnitPtrs()[1];
         context.grid.getTile(Vec2i{0, 0}).occupied = true;
         const auto preview = MovementRange::compute(context.grid, context.battleMap, moving->getPosition(),
-                                                     moving->getMoveRangeLeft(), moving->getTeam(),
-                                                     context.session.getUnitPtrs(), moving->getJump());
+                                                    moving->getMoveRangeLeft(), moving->getTeam(),
+                                                    context.session.getUnitPtrs(), moving->getJump());
         require(preview.reachable.count(Vec2i{1, 0}) == 1, "empty destination missing from movement preview");
         blocker->setPosition(Vec2i{1, 0});
         const int beforeBlocked = moving->getMoveRangeLeft();
-        state.beginUnitWalk(moving, Vec2i{1, 0}, false, [&completions]() { ++completions; });
+        state.beginUnitWalk(moving, Vec2i{1, 0}, false, [&completions]()
+                            { ++completions; });
         require(moving->getPosition() == Vec2i{0, 0} && moving->getMoveRangeLeft() == beforeBlocked &&
                     context.grid.getTile(Vec2i{0, 0}).occupied && completions == 4 && !animation.isAnimating(),
                 "movement committed a destination occupied after preview");
@@ -1977,22 +2013,55 @@ namespace
         data.gender = Gender::Female;
         Unit unit(data, RaceData{}, GenderData{}, Vec2i{0, 0});
 
-        // DROP: a fall, not a jump. Height holds at y0 until kDropXDelay,
-        // then descends without ever rising, and ends exactly y1.
+        // DROP: prep pause → quarter circle → recovery pause.
         {
             MovementAnimationController animation;
             animation.begin(&unit,
                             {MoveSegment{Vec2i{0, 0}, Vec2i{1, 0}, MoveSegmentKind::Drop}},
                             {5, 1}, []() {});
-
-            const float duration = Tuning::Movement::kDropBaseDuration +
-                                   4.0f * Tuning::Movement::kDropDurationPerLevel;
-            animation.update(duration * Tuning::Movement::kDropXDelay * 0.5f);
             require(std::abs(animation.getVisualHeight() - 5.0f) < 1e-4f,
-                    "drop fell before walking off the edge");
+                    "drop did not start at the origin height");
+
+            const float baseFlight = Tuning::Movement::kDropBaseDuration +
+                                     4.0f * Tuning::Movement::kDropDurationPerLevel;
+            const float prep = Tuning::Movement::kDropPrepDuration;
+            const float recovery = Tuning::Movement::kDropRecoveryDuration;
+
+            // During prep: paused at the ledge, no movement.
+            animation.update(prep * 0.5f);
+            require(std::abs(animation.getVisualTilePos().x - 0.0f) < 1e-4f,
+                    "drop moved horizontally during prep");
+            require(std::abs(animation.getVisualHeight() - 5.0f) < 1e-4f,
+                    "drop moved vertically during prep");
+
+            // Half-way through the quarter circle it has drifted most of the
+            // way across (sin 45° ≈ 0.71) but only begun to drop
+            // (1 − cos 45° ≈ 0.29): the step off the ledge comes first.
+            const float midFlight = prep + baseFlight * 0.5f;
+            animation.update(midFlight - prep * 0.5f);
+            require(animation.getVisualTilePos().x > 0.6f,
+                    "drop did not drift off the ledge first");
+            require(animation.getVisualHeight() > 3.0f &&
+                        animation.getVisualHeight() < 5.0f,
+                    "drop fell too fast before leaving the ledge");
+
+            // End of the quarter circle: landed exactly on the destination.
+            const float flightEnd = prep + baseFlight;
+            animation.update(flightEnd - midFlight);
+            require(std::abs(animation.getVisualTilePos().x - 1.0f) < 1e-3f,
+                    "drop did not reach the destination tile");
+            require(std::abs(animation.getVisualHeight() - 1.0f) < 1e-3f,
+                    "drop did not land on the destination height");
+
+            // Recovery: the unit pauses on the destination before moving on.
+            animation.update(recovery * 0.5f);
+            require(std::abs(animation.getVisualTilePos().x - 1.0f) < 1e-3f,
+                    "drop moved during recovery");
+            require(std::abs(animation.getVisualHeight() - 1.0f) < 1e-3f,
+                    "drop rose during recovery");
 
             float previous = animation.getVisualHeight();
-            float maxHeight = previous;
+            float maxHeight = 5.0f;
             bool monotonic = true;
             for (int i = 0; i < 600 && animation.isAnimating(); ++i)
             {
@@ -2002,8 +2071,6 @@ namespace
                     monotonic = false;
                 previous = height;
                 maxHeight = std::max(maxHeight, height);
-                if (i < 60)
-                    require(height <= 5.0001f, "drop rose above the origin");
             }
             require(!animation.isAnimating(), "drop animation did not finish");
             require(monotonic && maxHeight <= 5.0001f,
@@ -2012,8 +2079,7 @@ namespace
                     "drop did not end on the destination height");
         }
 
-        // CLIMB: one parabola through both endpoints peaking above the higher
-        // one; horizontal speed is constant and launches immediately.
+        // CLIMB: prep pause → semicircle arc (vertical launch, curve at apex, vertical landing) → recovery pause.
         {
             MovementAnimationController animation;
             animation.begin(&unit,
@@ -2022,30 +2088,50 @@ namespace
             require(std::abs(animation.getVisualHeight()) < 1e-4f,
                     "climb did not start at the origin height");
 
-            const float duration = Tuning::Movement::kHopDuration +
-                                   Tuning::Movement::kHopDurationPerLevel;
-            const float apex = 1.0f + Tuning::Movement::kHopClearance +
-                               Tuning::Movement::kHopClearancePerLevel;
+            const float baseFlight = Tuning::Movement::kHopDuration +
+                                     Tuning::Movement::kHopDurationPerLevel;
+            const float prep = Tuning::Movement::kJumpPrepDuration;
 
-            // Half-way through the flight: the unit must already be above the
-            // ledge top, otherwise the sprite clips the corner.
-            animation.update(duration * 0.5f);
-            require(std::abs(animation.getVisualTilePos().x - 0.5f) < 1e-3f,
-                    "climb horizontal speed was not constant");
-            require(animation.getVisualHeight() > 1.0f + 0.2f,
-                    "climb clipped the ledge corner at mid-flight");
+            // During prep: paused at ledge, no movement.
+            animation.update(prep * 0.5f);
+            require(std::abs(animation.getVisualTilePos().x - 0.0f) < 1e-4f,
+                    "climb moved horizontally during prep");
+            require(std::abs(animation.getVisualHeight() - 0.0f) < 1e-4f,
+                    "climb moved vertically during prep");
 
+            // Early flight: just after prep, moving horizontally and vertically.
+            const float earlyFlight = prep + baseFlight * 0.1f;
+            animation.update(earlyFlight - prep * 0.5f);
+            const float earlyX = animation.getVisualTilePos().x;
+            require(earlyX > 0.0f && earlyX < 0.2f,
+                    "climb did not start moving immediately after prep");
+            require(animation.getVisualHeight() > 0.0f,
+                    "climb did not leave the ground");
+
+            // Mid-flight (peak of semicircle): horizontal ~0.5, vertical at max.
+            const float midFlight = prep + baseFlight * 0.5f;
+            animation.update(midFlight - earlyFlight);
+            require(std::abs(animation.getVisualTilePos().x - 0.5f) < 0.05f,
+                    "climb horizontal not at midpoint at peak");
+            require(animation.getVisualHeight() > 1.0f,
+                    "climb did not clear the higher tile at peak");
+
+            // Sample the rest of flight + recovery: must land exactly, camera ignores arc.
             float maxHeight = animation.getVisualHeight();
+            float maxCameraHeight = animation.getCameraHeight();
             for (int i = 0; i < 600 && animation.isAnimating(); ++i)
             {
                 animation.update(1.0f / 240.0f);
                 maxHeight = std::max(maxHeight, animation.getVisualHeight());
+                maxCameraHeight = std::max(maxCameraHeight, animation.getCameraHeight());
             }
             require(!animation.isAnimating(), "climb animation did not finish");
             require(std::abs(animation.getVisualHeight() - 1.0f) < 1e-4f,
                     "climb did not end on the destination height");
-            require(maxHeight > apex - 0.01f && maxHeight < apex + 0.01f,
-                    "climb did not reach its configured apex");
+            require(maxHeight > 1.0f + 0.05f,
+                    "climb did not clear the higher tile");
+            require(maxCameraHeight <= 1.0001f,
+                    "camera followed the climb arc");
         }
 
         // WALK_FLAT: no vertical motion at all.
@@ -2065,22 +2151,32 @@ namespace
                     "flat walk ended at the wrong height");
         }
 
-        // GAP_JUMP: the same parabola over two tiles — constant horizontal
-        // speed, apex above the flat endpoints, exact landing.
+        // GAP_JUMP: prep pause → semicircle arc over two tiles → recovery pause.
         {
             MovementAnimationController animation;
             animation.begin(&unit,
                             {MoveSegment{Vec2i{0, 0}, Vec2i{2, 0}, MoveSegmentKind::GapJump}},
                             {5, 5}, []() {});
-            const float duration = Tuning::Movement::kHopDuration;
-            const float apex = 5.0f + Tuning::Movement::kHopClearance;
+            const float baseFlight = Tuning::Movement::kHopDuration; // no height diff for gap jump
+            const float prep = Tuning::Movement::kJumpPrepDuration;
 
-            animation.update(duration * 0.5f);
-            require(animation.getVisualTilePos().x > 0.999f,
-                    "gap jump horizontal speed was not constant");
-            require(std::abs(animation.getVisualHeight() - apex) < 0.01f,
-                    "gap jump did not reach its apex at mid-flight");
+            // During prep: paused.
+            animation.update(prep * 0.5f);
+            require(std::abs(animation.getVisualTilePos().x - 0.0f) < 1e-4f,
+                    "gap jump moved horizontally during prep");
+            require(std::abs(animation.getVisualHeight() - 5.0f) < 1e-4f,
+                    "gap jump moved vertically during prep");
 
+            // Mid-flight (peak of semicircle): horizontal midpoint (x=1), vertical peak.
+            const float midFlight = prep + baseFlight * 0.5f;
+            animation.update(midFlight - prep * 0.5f);
+            require(std::abs(animation.getVisualTilePos().x - 1.0f) < 0.02f,
+                    "gap jump did not reach the midpoint at half-flight");
+            require(std::abs(animation.getVisualHeight() -
+                            (5.0f + Tuning::Movement::kJumpArcHeight)) < 0.02f,
+                    "gap jump did not peak at half-flight");
+
+            // Run to completion (flight + recovery).
             float maxHeight = animation.getVisualHeight();
             float maxCameraHeight = animation.getCameraHeight();
             for (int i = 0; i < 600 && animation.isAnimating(); ++i)
@@ -2090,7 +2186,7 @@ namespace
                 maxCameraHeight = std::max(maxCameraHeight, animation.getCameraHeight());
             }
             require(!animation.isAnimating(), "gap jump animation did not finish");
-            require(maxHeight > 5.0f + Tuning::Movement::kHopClearance * 0.5f,
+            require(maxHeight > 5.0f + Tuning::Movement::kJumpArcHeight * 0.5f,
                     "gap jump had no ballistic hump");
             require(maxCameraHeight <= 5.0001f, "camera followed the gap jump arc");
             require(std::abs(animation.getVisualHeight() - 5.0f) < 1e-4f,
@@ -2137,17 +2233,17 @@ namespace
             map.at(2, 0).height = 4;
 
             require(MovementRange::compute(grid, map, Vec2i{0, 0}, 10, 0, {}, 3)
-                        .reachable.count(Vec2i{2, 0}) == 1,
+                            .reachable.count(Vec2i{2, 0}) == 1,
                     "gap jump rejected a one-level drop");
 
             map.at(2, 0).height = 6;
             require(MovementRange::compute(grid, map, Vec2i{0, 0}, 10, 0, {}, 3)
-                        .reachable.count(Vec2i{2, 0}) == 0,
+                            .reachable.count(Vec2i{2, 0}) == 0,
                     "gap jump allowed a climb");
 
             map.at(2, 0).height = 3;
             require(MovementRange::compute(grid, map, Vec2i{0, 0}, 10, 0, {}, 3)
-                        .reachable.count(Vec2i{2, 0}) == 0,
+                            .reachable.count(Vec2i{2, 0}) == 0,
                     "gap jump allowed a two-level drop");
         }
         {
@@ -2157,7 +2253,7 @@ namespace
             map.at(1, 0).height = 0;
             map.at(2, 0).height = 5;
             require(MovementRange::compute(grid, map, Vec2i{0, 0}, 10, 0, {}, 2)
-                        .reachable.count(Vec2i{2, 0}) == 0,
+                            .reachable.count(Vec2i{2, 0}) == 0,
                     "gap jump accepted a jump stat below the minimum");
         }
 
@@ -2171,12 +2267,12 @@ namespace
             map.at(2, 0).height = 5;
 
             require(MovementRange::compute(grid, map, Vec2i{0, 0}, 10, 0, {}, 3)
-                        .reachable.count(Vec2i{2, 0}) == 1,
+                            .reachable.count(Vec2i{2, 0}) == 1,
                     "gap jump rejected a low wall");
 
             map.at(1, 0).height = 5 + Tuning::Movement::kGapJumpMaxMidRise + 1;
             require(MovementRange::compute(grid, map, Vec2i{0, 0}, 10, 0, {}, 3)
-                        .reachable.count(Vec2i{2, 0}) == 0,
+                            .reachable.count(Vec2i{2, 0}) == 0,
                     "gap jump cleared a wall above the allowed rise");
         }
 
@@ -2274,7 +2370,8 @@ namespace
 
             std::vector<int> heights;
             heights.push_back(map.at(committed.segments.front().from.x,
-                                     committed.segments.front().from.y).height);
+                                     committed.segments.front().from.y)
+                                  .height);
             for (const MoveSegment &segment : committed.segments)
                 heights.push_back(map.at(segment.to.x, segment.to.y).height);
 
@@ -2305,13 +2402,12 @@ namespace
                 maxHeight = std::max(maxHeight, animation.getVisualHeight());
             }
             require(!animation.isAnimating(), "gap jump did not finish");
-            require(maxHeight > 5.0f + Tuning::Movement::kHopClearance - 0.01f,
+            require(maxHeight > 5.0f + Tuning::Movement::kJumpArcHeight - 0.01f,
                     "gap jump did not arc into the air");
             require(std::abs(animation.getVisualHeight() - 5.0f) < 1e-4f,
                     "gap jump did not end exactly on the destination height");
         }
     }
-
 
     void testSharedSkillResolutionAndBattleRewards()
     {
@@ -2597,10 +2693,10 @@ namespace
         int deaths = 0;
         BattleDefinition events;
         events.events.push_back(BattleEvent{.trigger = BattleTriggerType::OnUnitDeath,
-                                           .actions = {BattleEventAction{.type = BattleActionType::PlayAnimation,
-                                                                         .text = "death"}}});
-        ctx.eventSystem.initialize(events, BattleEventSystem::Callbacks{
-                                               .playAnimation = [&deaths](const std::string &) { ++deaths; }});
+                                            .actions = {BattleEventAction{.type = BattleActionType::PlayAnimation,
+                                                                          .text = "death"}}});
+        ctx.eventSystem.initialize(events, BattleEventSystem::Callbacks{.playAnimation = [&deaths](const std::string &)
+                                                                        { ++deaths; }});
         ctx.pendingActor = actor;
         menu.attackResolution.pendingSkillId() = koIt->first;
         menu.attackResolution.prepare(actor, player->getPosition(), player, &koIt->second, false);
@@ -2641,15 +2737,16 @@ namespace
             struct RemoveSkillFixture
             {
                 fs::path path;
-                ~RemoveSkillFixture() { std::error_code error; fs::remove(path, error); }
+                ~RemoveSkillFixture()
+                {
+                    std::error_code error;
+                    fs::remove(path, error);
+                }
             } cleanup{skillFile};
             auto &testSkills = const_cast<std::unordered_map<std::string, SkillData> &>(ctx.skillDB);
             const auto runMixed = [&](const char *recipient, int power, bool miss)
             {
-                nlohmann::json definition = {{"id", "test_mixed"}, {"name", "Mixed"},
-                                             {"basePower", power}, {"range", 3}, {"neverMiss", !miss},
-                                             {"effectTypes", {"damage", "heal"}},
-                                             {"healRecipient", recipient}};
+                nlohmann::json definition = {{"id", "test_mixed"}, {"name", "Mixed"}, {"basePower", power}, {"range", 3}, {"neverMiss", !miss}, {"effectTypes", {"damage", "heal"}}, {"healRecipient", recipient}};
                 {
                     std::ofstream output(skillFile);
                     output << definition;
@@ -2768,9 +2865,11 @@ namespace
         }
         {
             const UnitSpawn actorSpawn{.unitFilePath = "assets/units/soldier.json",
-                                       .startPos = Vec2i{0, 0}, .team = 2};
+                                       .startPos = Vec2i{0, 0},
+                                       .team = 2};
             const UnitSpawn targetSpawn{.unitFilePath = "assets/units/soldier.json",
-                                        .startPos = Vec2i{1, 0}, .team = 0};
+                                        .startPos = Vec2i{1, 0},
+                                        .team = 0};
             ctx.session.init({actorSpawn, targetSpawn});
             actor = ctx.session.getUnitPtrs()[0];
             player = ctx.session.getUnitPtrs()[1];
@@ -2807,7 +2906,11 @@ namespace
         struct RemoveFixture
         {
             fs::path path;
-            ~RemoveFixture() { std::error_code error; fs::remove(path, error); }
+            ~RemoveFixture()
+            {
+                std::error_code error;
+                fs::remove(path, error);
+            }
         } cleanup{unitFile};
         {
             std::ifstream input("assets/units/soldier.json");
@@ -2871,20 +2974,20 @@ namespace
                             BattleRequest{.mapPath = "assets/maps/test_map.tmj"}, {});
         victory.onEnter();
         auto victoryCtx = victory.makeAttackResolutionContext();
-        victoryCtx.session.init({UnitSpawn{.unitFilePath = roster->templatePath, .startPos = Vec2i{0, 0},
-                                          .team = 0, .rosterInstanceId = rosterId},
+        victoryCtx.session.init({UnitSpawn{.unitFilePath = roster->templatePath, .startPos = Vec2i{0, 0}, .team = 0, .rosterInstanceId = rosterId},
                                  UnitSpawn{.unitFilePath = "assets/units/soldier.json",
-                                          .startPos = Vec2i{1, 0}, .team = 2}});
+                                           .startPos = Vec2i{1, 0},
+                                           .team = 2}});
         victory.update(1.f);
         BattleDefinition victoryEvents;
         victoryEvents.events.push_back(BattleEvent{
             .trigger = BattleTriggerType::OnVictory,
             .actions = {BattleEventAction{.type = BattleActionType::PlayAnimation, .text = "observe"}}});
         bool eventBeforeRewards = false;
-        victoryCtx.eventSystem.initialize(victoryEvents, BattleEventSystem::Callbacks{
-            .playAnimation = [&](const std::string &) {
-                eventBeforeRewards = party.gold() == 100 && roster->level == 1 && roster->exp == 20;
-            }});
+        victoryCtx.eventSystem.initialize(victoryEvents, BattleEventSystem::Callbacks{.playAnimation = [&](const std::string &)
+                                                                                      {
+                                                                                          eventBeforeRewards = party.gold() == 100 && roster->level == 1 && roster->exp == 20;
+                                                                                      }});
         victoryCtx.session.applyKo(*victoryCtx.session.getUnitPtrs()[1]);
         victory.evaluateBattleResult();
         victory.updatePendingBattleEnd();
@@ -2918,16 +3021,17 @@ namespace
         missingRosterVictory.onEnter();
         auto missingCtx = missingRosterVictory.makeAttackResolutionContext();
         constexpr int missingRosterId = 99999;
-        missingCtx.session.init({UnitSpawn{.unitFilePath = roster->templatePath, .startPos = Vec2i{0, 0},
-                                           .team = 0, .rosterInstanceId = missingRosterId},
+        missingCtx.session.init({UnitSpawn{.unitFilePath = roster->templatePath, .startPos = Vec2i{0, 0}, .team = 0, .rosterInstanceId = missingRosterId},
                                  UnitSpawn{.unitFilePath = "assets/units/soldier.json",
-                                           .startPos = Vec2i{1, 0}, .team = 2}});
+                                           .startPos = Vec2i{1, 0},
+                                           .team = 2}});
         missingRosterVictory.update(1.f);
         missingCtx.session.applyKo(*missingCtx.session.getUnitPtrs()[1]);
         missingRosterVictory.evaluateBattleResult();
         missingRosterVictory.updatePendingBattleEnd();
         require(std::any_of(party.questLog().pendingXp().begin(), party.questLog().pendingXp().end(),
-                            [](const QuestLog::PendingXp &xp) { return xp.rosterId == missingRosterId; }),
+                            [](const QuestLog::PendingXp &xp)
+                            { return xp.rosterId == missingRosterId; }),
                 "battle experience for a missing roster member was lost");
         missingRosterVictory.onExit();
         party.setGold(goldBeforeMissing);
@@ -2974,10 +3078,10 @@ namespace
                                     BattleRequest{.mapPath = "assets/maps/test_map.tmj"}, {});
         overflowVictory.onEnter();
         auto overflowCtx = overflowVictory.makeAttackResolutionContext();
-        overflowCtx.session.init({UnitSpawn{.unitFilePath = roster->templatePath, .startPos = Vec2i{0, 0},
-                                             .team = 0, .rosterInstanceId = rosterId},
+        overflowCtx.session.init({UnitSpawn{.unitFilePath = roster->templatePath, .startPos = Vec2i{0, 0}, .team = 0, .rosterInstanceId = rosterId},
                                   UnitSpawn{.unitFilePath = "assets/units/soldier.json",
-                                             .startPos = Vec2i{1, 0}, .team = 2}});
+                                            .startPos = Vec2i{1, 0},
+                                            .team = 2}});
         overflowVictory.update(1.f);
         overflowCtx.session.applyKo(*overflowCtx.session.getUnitPtrs()[1]);
         overflowVictory.evaluateBattleResult();
@@ -3012,10 +3116,10 @@ namespace
                               BattleRequest{.mapPath = "assets/maps/test_map.tmj"}, {});
         xpVictory.onEnter();
         auto xpCtx = xpVictory.makeAttackResolutionContext();
-        xpCtx.session.init({UnitSpawn{.unitFilePath = roster->templatePath, .startPos = Vec2i{0, 0},
-                                      .team = 0, .rosterInstanceId = rosterId},
+        xpCtx.session.init({UnitSpawn{.unitFilePath = roster->templatePath, .startPos = Vec2i{0, 0}, .team = 0, .rosterInstanceId = rosterId},
                             UnitSpawn{.unitFilePath = "assets/units/soldier.json",
-                                      .startPos = Vec2i{1, 0}, .team = 2}});
+                                      .startPos = Vec2i{1, 0},
+                                      .team = 2}});
         xpVictory.update(1.f);
         xpCtx.session.applyKo(*xpCtx.session.getUnitPtrs()[1]);
         xpVictory.evaluateBattleResult();
@@ -3066,12 +3170,11 @@ namespace
         loadoutBattle.onEnter();
         auto loadoutCtx = loadoutBattle.makeAttackResolutionContext();
         auto loadoutMenu = loadoutBattle.makeMenuContext();
-        loadoutCtx.session.init({UnitSpawn{.unitFilePath = roster->templatePath, .startPos = Vec2i{0, 0},
-                                           .team = 0, .rosterInstanceId = rosterId},
-                                 UnitSpawn{.unitFilePath = savedAlly->templatePath, .startPos = Vec2i{1, 0},
-                                           .team = 0, .rosterInstanceId = allyRosterId},
+        loadoutCtx.session.init({UnitSpawn{.unitFilePath = roster->templatePath, .startPos = Vec2i{0, 0}, .team = 0, .rosterInstanceId = rosterId},
+                                 UnitSpawn{.unitFilePath = savedAlly->templatePath, .startPos = Vec2i{1, 0}, .team = 0, .rosterInstanceId = allyRosterId},
                                  UnitSpawn{.unitFilePath = "assets/units/soldier.json",
-                                           .startPos = Vec2i{2, 0}, .team = 2}});
+                                           .startPos = Vec2i{2, 0},
+                                           .team = 2}});
         Unit *savedCaster = loadoutCtx.session.getUnitPtrs()[0];
         Unit *savedTarget = loadoutCtx.session.getUnitPtrs()[1];
         const auto savedHeal = loadoutCtx.skillDB.find("heal");
@@ -3086,7 +3189,7 @@ namespace
         loadoutCtx.pendingActor = savedCaster;
         loadoutMenu.attackResolution.pendingSkillId() = savedHeal->first;
         loadoutMenu.attackResolution.prepare(savedCaster, savedTarget->getPosition(), savedTarget,
-                                            &savedHeal->second, false);
+                                             &savedHeal->second, false);
         loadoutMenu.attackResolution.beginResolution(savedCaster, &savedHeal->second, true);
         loadoutMenu.attackResolution.processNextResult();
         loadoutMenu.attackResolution.processNextResult();
@@ -3210,11 +3313,8 @@ namespace
     void testBattleSessionSnapshotRoundTrip()
     {
         BattleSession original;
-        original.init({
-            UnitSpawn{.unitFilePath = "assets/units/aria.json", .startPos = Vec2i{0, 0},
-                      .team = 0, .isCritical = true},
-            UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{2, 0},
-                      .team = 2, .isBoss = true}});
+        original.init({UnitSpawn{.unitFilePath = "assets/units/aria.json", .startPos = Vec2i{0, 0}, .team = 0, .isCritical = true},
+                       UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{2, 0}, .team = 2, .isBoss = true}});
         Unit *player = original.getUnitPtrs().front();
         player->setPosition(Vec2i{1, 1});
         player->setFacing(IsoDirection::NorthEast);
@@ -3227,13 +3327,9 @@ namespace
 
         BattleSession::Snapshot saved = original.snapshot();
         BattleSession timelineSource;
-        timelineSource.init({
-            UnitSpawn{.unitFilePath = "assets/units/aria.json", .startPos = Vec2i{0, 0},
-                      .team = 0},
-            UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{2, 0},
-                      .team = 2},
-            UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{3, 0},
-                      .team = 2}});
+        timelineSource.init({UnitSpawn{.unitFilePath = "assets/units/aria.json", .startPos = Vec2i{0, 0}, .team = 0},
+                             UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{2, 0}, .team = 2},
+                             UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{3, 0}, .team = 2}});
         const BattleSession::Snapshot timelineSnapshot = timelineSource.snapshot();
         TurnQueue validatedQueue;
         std::vector<Unit *> unitPointers = timelineSource.getUnitPtrs();
@@ -3287,13 +3383,12 @@ namespace
     {
         BattleDefinition battle;
         battle.events = {
-            BattleEvent{.trigger = BattleTriggerType::OnTurnStart, .once = true,
-                        .actions = {BattleEventAction{.type = BattleActionType::GiveReward, .value = 1}}},
-            BattleEvent{.trigger = BattleTriggerType::OnTurnEnd, .minTurn = 3,
-                        .actions = {BattleEventAction{.type = BattleActionType::GiveReward, .value = 10}}}};
+            BattleEvent{.trigger = BattleTriggerType::OnTurnStart, .once = true, .actions = {BattleEventAction{.type = BattleActionType::GiveReward, .value = 1}}},
+            BattleEvent{.trigger = BattleTriggerType::OnTurnEnd, .minTurn = 3, .actions = {BattleEventAction{.type = BattleActionType::GiveReward, .value = 10}}}};
         int rewards = 0;
         const auto callbacks =
-            BattleEventSystem::Callbacks{.giveRewardXp = [&rewards](int xp) { rewards += xp; }};
+            BattleEventSystem::Callbacks{.giveRewardXp = [&rewards](int xp)
+                                         { rewards += xp; }};
         BattleEventSystem original;
         original.initialize(battle, callbacks);
         original.setTurn(3);
@@ -3338,11 +3433,8 @@ namespace
     void testBattleSaveSnapshotCodecRoundTrip()
     {
         BattleSession session;
-        session.init({
-            UnitSpawn{.unitFilePath = "assets/units/aria.json", .startPos = Vec2i{0, 0},
-                      .team = 0, .isCritical = true},
-            UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{1, 0},
-                      .team = 2, .isBoss = true}});
+        session.init({UnitSpawn{.unitFilePath = "assets/units/aria.json", .startPos = Vec2i{0, 0}, .team = 0, .isCritical = true},
+                      UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{1, 0}, .team = 2, .isBoss = true}});
         Unit *savedUnit = session.getUnitPtrs().front();
         savedUnit->setCurrentHp(21);
         const int expectedHp = savedUnit->getCurrentHp();
@@ -3695,6 +3787,7 @@ int main(int argc, char **argv)
         testCursorDeadZone();
         testCameraFocusIsSticky();
         testTurnFocusAndTargetTracking();
+        testResolutionTrackEasesInsteadOfCutting();
         testMovementCameraFollow();
         testMovementCameraSmoothsElevationMoreThanHorizontal();
         testAllEnemyTargets();

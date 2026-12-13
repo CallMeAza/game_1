@@ -21,10 +21,35 @@ Most battle knobs live in one file: [`game/src/config/UiTuning.h`](../../game/sr
 | Change slack at the map border               | `kMapEdgeMarginX` (48 px) / `kMapEdgeMarginY` (112 px) | Keeps edge unit sprites on screen when the map overflows; padding alone does not make an axis pannable. |
 | Change a battle's zoom                       | `defaultZoom` in `config/BattleCatalog.cpp` | Per battle. |
 
+Framing height is one convention: aiming, casting, each hit, and the turn focus
+all centre the **unit** (tile plus half a tile plus the unit float), so the view
+never lifts or drops when a beat hands over. Only free cursor tracking and the
+battle-opening frame use the walkable floor surface. Area-effect aiming frames
+the aim tile the same way a unit standing on it would.
+
 In Debug builds, P toggles the camera center and actor/target midpoint overlay.
+
+Action beats (caster → each hit target → back to the actor) all ease. The only
+hard cut is `BattleCameraController::frameCursor()`, which teleports the view
+when the battle opens.
 
 Cursor height: the dead zone already lifts the floor by `tileHeight * halfTileHeight`
 (`floorSurfaceAt`), the same offset the renderer uses. Only the *marker* headroom is a knob.
+
+## Battle movement (`Tuning::Movement` in `config/MovementTuning.h`)
+
+| I want to…                                   | Change | Notes |
+|----------------------------------------------|--------|-------|
+| Change walking speed                         | `kWalkDuration` (0.15 s per tile) | |
+| Change jump air time                         | `kHopDuration`, `kHopDurationPerLevel` | Base hop plus extra air time per height level, before the prep/recovery pauses. |
+| Change how high a jump arcs                  | `kJumpArcHeight`, `kJumpArcHeightPerLevel` | Peak clearance above the interpolated ground. The camera ignores the arc so the leap stays visible on the sprite. |
+| Change the pause before a jump/drop          | `kJumpPrepDuration`, `kDropPrepDuration` (≈0.05–0.06 s) | The unit plants itself on the tile before leaping or stepping off. |
+| Change the pause after landing               | `kJumpRecoveryDuration`, `kDropRecoveryDuration` (≈0.05–0.06 s) | A short recompose beat before the next segment. |
+| Change drop speed                            | `kDropBaseDuration`, `kDropDurationPerLevel` | Kept near walking speed so stepping down does not crawl. |
+
+A jump up (`Climb`, `GapJump`) traces a semicircle-ish arch: vertical takeoff,
+curve at the apex, vertical landing. A drop traces a quarter circle: it drifts
+off the ledge horizontally, then falls vertically onto the destination tile.
 
 ## Cursor marker (`Tuning::Cursor`)
 

@@ -23,8 +23,25 @@ and describe what happened when you send feedback.
 - [ ] Select an AoE with multiple targets, cycle rapidly with Q/E and cancel:
       the pan redirects immediately, then the cursor returns to the aim tile
       without a jump. Confirm and check caster and individual target beats.
+- [ ] Aim a skill at a unit and confirm it: the view keeps the same vertical
+      framing between aiming, the cast beat and the hit beats (no lift or drop
+      when playback starts).
 - [ ] Check both per-target effects and a single area-wide effect: target text
       appears one target at a time; repeated Q/E and Enter do not queue actions.
+
+## Battle movement and action beats
+
+- [ ] Walk up a height step: the unit pauses briefly at the ledge, jumps a
+      semicircle-ish arc, and pauses again after landing. No hover, no edge,
+      and it clears the higher tile.
+- [ ] Step down a ledge: the unit pauses at the edge, drifts off it along a
+      quarter circle, and settles vertically onto the destination tile, then
+      pauses to recompose.
+- [ ] Walk up or down several steps in a row: each jump/drop plays its pause
+      and arc, and the path continues without snapping.
+- [ ] Finish a player attack or skill: the camera eases back to the actor with
+      no blink, teleport, or extra vertical dip.
+- [ ] Let the enemy attack: the caster and target beats ease; nothing cuts.
 
 ## Battle unit inspection
 

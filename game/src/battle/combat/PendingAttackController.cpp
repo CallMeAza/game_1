@@ -95,7 +95,13 @@ std::optional<Vec2f> PendingAttackController::cameraTarget(const BattleMap &map,
     if (!m_showOverview)
         return focusedTargetCenter(map, tileWidth, tileHeight);
     if (!m_global)
-        return battleworld::tileSurfaceIso(map, m_center, tileWidth, tileHeight);
+    {
+        // Frame the aim tile exactly like a unit standing on it. The floor
+        // surface sits half a tile (plus the unit float) lower, so aiming used
+        // to hold the view below the caster/target framing and the whole scene
+        // lifted as soon as the cast beat started.
+        return battleworld::unitCenterIso(map, m_center, tileWidth, tileHeight);
+    }
     // Centre of mass of every valid target: the projected unit anchors
     // averaged together, so a cluster on one side outranks an outlier.
     Vec2f sum{0.0f, 0.0f};

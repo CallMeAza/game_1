@@ -20,22 +20,32 @@ namespace Tuning::Movement
     // block it.
     constexpr bool kEnemyOnMidBlocksJump = true; // CHOSEN
 
-    // ── Jump playback (one parabola through the real endpoints) ─────────────
+    // ── Walking playback ───────────────────────────────────────────────────
+    // Duration of each tile traversed while walking.
     constexpr float kWalkDuration = 0.15f;
-    // Base air time for a jump; taller climbs stay airborne a little longer.
+
+    // ── Jump/Climb playback (semicircle-ish arc, with prep/recovery) ───────
+    // Base air time; taller jumps stay airborne a little longer.
     constexpr float kHopDuration = 0.35f;
     constexpr float kHopDurationPerLevel = 0.05f;
-    // Apex sits above the HIGHER endpoint so the sprite clears the ledge corner
-    // instead of clipping it. Taller climbs get extra clearance.
-    constexpr float kHopClearance = 0.40f;         // CHOSEN
-    constexpr float kHopClearancePerLevel = 0.15f; // CHOSEN
+    // Peak airborne clearance above the interpolated ground, in height levels.
+    constexpr float kJumpArcHeight = 1.0f;
+    // Extra peak clearance per level of elevation difference.
+    constexpr float kJumpArcHeightPerLevel = 0.15f;
+    // Brief pause at the takeoff tile before launching (seconds): the unit
+    // plants itself next to the ledge before leaping.
+    constexpr float kJumpPrepDuration = 0.06f;
+    // Brief pause after landing to recompose (seconds).
+    constexpr float kJumpRecoveryDuration = 0.06f;
 
-    // ── Drop playback (walk off the edge, then fall) ────────────────────────
-    // A drop is not a jump: horizontal motion starts immediately.
-    constexpr float kDropBaseDuration = 0.45f;
-    constexpr float kDropDurationPerLevel = 0.10f; // CHOSEN
-    // Height holds at the origin until this share of the segment.
-    constexpr float kDropXDelay = 0.25f;           // CHOSEN
-    // Gravity-like acceleration: height = y0 + delta * v^exponent.
-    constexpr float kDropEaseExponent = 2.0f;      // CHOSEN
+    // ── Drop playback (quarter circle, with prep/recovery) ─────────────────
+    // Base duration of a drop. Kept close to walking speed so stepping down
+    // never feels like the unit is crawling.
+    constexpr float kDropBaseDuration = 0.18f;
+    // Additional duration per level fallen.
+    constexpr float kDropDurationPerLevel = 0.03f;
+    // Brief pause at the ledge before stepping off (seconds).
+    constexpr float kDropPrepDuration = 0.05f;
+    // Brief pause after landing (seconds).
+    constexpr float kDropRecoveryDuration = 0.05f;
 }

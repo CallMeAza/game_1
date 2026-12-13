@@ -13,13 +13,14 @@ class Unit;
 // Plays back a committed move as typed tile-to-tile segments:
 //
 //   WalkFlat   — plain glide, no vertical motion.
-//   Climb      — fly on one parabola through both endpoints. The apex sits
-//                above the higher endpoint so the sprite clears the ledge;
-//                horizontal motion is linear, so it shares the parabola's
-//                clock.
-//   GapJump    — the same parabola over a two-tile span (one segment).
-//   Drop       — horizontal motion starts immediately; height holds at the
-//                origin briefly, then falls with gravity-like acceleration.
+//   Climb      — a short pause at the takeoff tile, then a semicircle-ish
+//                bounce: the sprite rises and lands vertically while its
+//                horizontal travel eases in and out, then a short pause on the
+//                destination to recompose. The apex clears the higher tile.
+//   GapJump    — the same arc over a two-tile span (one segment).
+//   Drop       — a short pause at the ledge, then a quarter circle: the unit
+//                drifts horizontally off the edge while gravity takes over, so
+//                it settles vertically onto the destination tile, then pauses.
 //                A drop is a fall, not a jump.
 //
 // Purely visual — the unit's logical position/occupancy is committed by the
@@ -41,15 +42,21 @@ public:
     [[nodiscard]] Unit *animatingUnit() const { return m_unit; }
 
     // Fractional tile-space position. Project with Camera::tileToScreen
-    // (Vec2f overload); the horizontal curve is already applied.
+    // (Vec2f overload). Walking is linear; jumps ease in and out of the arch;
+    // drops step off the ledge first (quarter circle) and then hold their
+    // horizontal position while they fall.
     [[nodiscard]] Vec2f getVisualTilePos() const;
 
-    // Effective elevation in tile-height units. Exceeds both endpoints at the
-    // peak of a jump's parabola.
+    // Fractional tile-space position the camera should follow. Identical to
+    // the sprite's ground track.
+    [[nodiscard]] Vec2f getCameraFollowTilePos() const;
+
+    // Effective elevation in tile-height units, including the jump arc.
     [[nodiscard]] float getVisualHeight() const;
 
-    // Base elevation (arc removed). The camera follows this so the jump arc
-    // stays visible on the sprite instead of being cancelled by the view.
+    // Base elevation with the jump arc removed (drops follow the fall). The
+    // camera follows this so the jump arc remains visible instead of being
+    // cancelled by the view.
     [[nodiscard]] float getCameraHeight() const;
 
 private:
