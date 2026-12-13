@@ -41,15 +41,26 @@ Cursor height: the dead zone already lifts the floor by `tileHeight * halfTileHe
 | I want to…                                   | Change | Notes |
 |----------------------------------------------|--------|-------|
 | Change walking speed                         | `kWalkDuration` (0.15 s per tile) | |
-| Change jump air time                         | `kHopDuration`, `kHopDurationPerLevel` | Base hop plus extra air time per height level, before the prep/recovery pauses. |
+| Change jump air time                         | `kJumpWalkTimeFactor` (1.5) | Air time as a multiple of the time it takes to walk one flat tile (`kWalkDuration`), before the prep/recovery pauses. Height climbed and gap width do not add air time. |
 | Change how high a jump arcs                  | `kJumpArcHeight`, `kJumpArcHeightPerLevel` | Peak clearance above the interpolated ground. The camera ignores the arc so the leap stays visible on the sprite. |
+| Change where a jump peaks / descent length   | `kJumpDescentFraction` (0.25) | Share of the flight spent coming down from the peak; the peak sits at `1 - this`. 0.5 = symmetric semicircle; lower = the drop takes less of the flight and is steeper. |
+| Change the touchdown angle                   | `kJumpLandingSpeedShare` (2.0) | Horizontal speed at touchdown as a multiple of the average (horizontal = `p^this`). 1 = constant speed; higher = the unit still moves forward at touchdown, so it lands on a slope instead of dropping vertically. |
 | Change the pause before a jump/drop          | `kJumpPrepDuration`, `kDropPrepDuration` (≈0.05–0.06 s) | The unit plants itself on the tile before leaping or stepping off. |
 | Change the pause after landing               | `kJumpRecoveryDuration`, `kDropRecoveryDuration` (≈0.05–0.06 s) | A short recompose beat before the next segment. |
 | Change drop speed                            | `kDropBaseDuration`, `kDropDurationPerLevel` | Kept near walking speed so stepping down does not crawl. |
 
-A jump up (`Climb`, `GapJump`) traces a semicircle-ish arch: vertical takeoff,
-curve at the apex, vertical landing. A drop traces a quarter circle: it drifts
-off the ledge horizontally, then falls vertically onto the destination tile.
+A jump up (`Climb`, `GapJump`) traces an asymmetric arch: the peak sits at
+`1 - kJumpDescentFraction` of the flight (0.75 by default) and the horizontal
+travel follows `p^kJumpLandingSpeedShare`, so the unit is still moving forward
+when it touches down — it lands on the slope instead of dropping vertically.
+Air time is `kJumpWalkTimeFactor × kWalkDuration` = 0.225 s for both a one-tile
+climb and a two-tile gap jump, so a jump never slows down with height; the
+prep/recovery pauses are extra. A taller leap or a wider gap therefore covers
+more ground in the same time instead of taking longer.
+`kJumpDescentFraction = 0.5` restores the symmetric semicircle; raise
+`kJumpLandingSpeedShare` or `kJumpDescentFraction` for a flatter landing, lower
+them for a steeper one. A drop traces a quarter circle: it drifts off the ledge
+horizontally, then falls vertically onto the destination tile.
 
 ## Cursor marker (`Tuning::Cursor`)
 

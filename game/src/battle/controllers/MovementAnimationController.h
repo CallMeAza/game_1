@@ -13,11 +13,15 @@ class Unit;
 // Plays back a committed move as typed tile-to-tile segments:
 //
 //   WalkFlat   — plain glide, no vertical motion.
-//   Climb      — a short pause at the takeoff tile, then a semicircle-ish
-//                bounce: the sprite rises and lands vertically while its
-//                horizontal travel eases in and out, then a short pause on the
+//   Climb      — a short pause at the takeoff tile, then an asymmetric arc
+//                (airborne for `kJumpWalkTimeFactor` × a flat-tile walk,
+//                independent of height): the sprite rises until
+//                `1 - kJumpDescentFraction` of the flight and comes down over
+//                the rest. Horizontal travel eases out of the takeoff but keeps
+//                momentum, so the unit touches down while still moving forward
+//                instead of dropping vertically. Then a short pause on the
 //                destination to recompose. The apex clears the higher tile.
-//   GapJump    — the same arc over a two-tile span (one segment).
+//   GapJump    — the same arc over a two-tile span (one segment, same air time).
 //   Drop       — a short pause at the ledge, then a quarter circle: the unit
 //                drifts horizontally off the edge while gravity takes over, so
 //                it settles vertically onto the destination tile, then pauses.
@@ -42,9 +46,10 @@ public:
     [[nodiscard]] Unit *animatingUnit() const { return m_unit; }
 
     // Fractional tile-space position. Project with Camera::tileToScreen
-    // (Vec2f overload). Walking is linear; jumps ease in and out of the arch;
-    // drops step off the ledge first (quarter circle) and then hold their
-    // horizontal position while they fall.
+    // (Vec2f overload). Walking is linear; jumps ease out of the takeoff and
+    // still move forward at touchdown (no vertical drop); drops step off the
+    // ledge first (quarter circle) and then hold their horizontal position
+    // while they fall.
     [[nodiscard]] Vec2f getVisualTilePos() const;
 
     // Fractional tile-space position the camera should follow. Identical to

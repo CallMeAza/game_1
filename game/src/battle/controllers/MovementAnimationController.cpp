@@ -46,13 +46,62 @@ namespace
         return Flight{true, (t - prepFrac) / flightFrac};
     }
 
-    // Jump/Climb: the sprite rises and falls along a semicircle-ish arch.
-    // Horizontal travel eases in and out (smoothstep) so the unit takes off and
-    // lands without a sideways jerk; the vertical hump is sin(π·p), which leaves
-    // the ground and returns to it vertically. Together they read as one clean
-    // bouncing arch rather than a diagonal slide.
-    [[nodiscard]] float jumpHorizontal(float p) { return p * p * (3.0f - 2.0f * p); }
-    [[nodiscard]] float jumpVertical(float p) { return std::sin(kPi * p); }
+    // ────────────────────────────────────────────────────────────────────────
+    // How a jump/climb trajectory is built
+    // ────────────────────────────────────────────────────────────────────────
+    // A segment is split into three phases of normalized time t in [0,1]:
+    //   prep     t < prepFrac                — stand still on the takeoff tile
+    //   flight   prepFrac .. 1-recoveryFrac  — p runs 0 → 1 across the flight
+    //   recovery t > 1-recoveryFrac          — stand still on the landing tile
+    //
+    // Flight duration = kJumpWalkTimeFactor × kWalkDuration (MovementTuning.h),
+    // i.e. 150% of a flat-tile walk, no matter how high the jump is or how wide
+    // the gap. The prep/recovery pauses are added on top of that flight.
+    //
+    // Rendered height during the flight:
+    //   ground(p) = lerp(takeoffHeight, landingHeight, jumpHorizontal(p))
+    //   height(p) = ground(p) + jumpHeight * jumpVertical(p, descent)
+    // where jumpHeight = kJumpArcHeight + kJumpArcHeightPerLevel * |level diff|
+    // (see MovementTuning.h).
+    //
+    // jumpHorizontal is p^speedShare (Tuning::Movement::kJumpLandingSpeedShare).
+    // The exponent distributes the horizontal distance over the flight:
+    //   speedShare = 1 → constant speed;
+    //   speedShare = 2 → eases out of the takeoff and arrives at 2x the average
+    //                     speed, so the unit still moves forward at touchdown
+    //                     (a diagonal landing, never a vertical drop);
+    //   speedShare is also exactly the horizontal speed at touchdown relative
+    //   to the average, which is the knob that flattens the landing.
+    //
+    // jumpVertical is the airborne hump, 0 → 1 → 0. It rises until the peak at
+    // `1 - descent`, then comes down over the remaining `descent` share of the
+    // flight. Each half is a quarter sine, so the takeoff and the landing are
+    // vertical *relative to the ground*. `descent` is
+    // Tuning::Movement::kJumpDescentFraction:
+    //   0.5  → symmetric semicircle (sin(π·p));
+    //   0.25 → short, steep settle onto the tile (the default).
+    // The actual touchdown angle combines both: the vertical speed at landing
+    // grows as 1/descent, while the horizontal speed is speedShare × average,
+    // so raising either knob makes the landing flatter.
+    [[nodiscard]] float jumpHorizontal(float p, float speedShare)
+    {
+        // 1 = constant speed; large values keep the distance late and dive in.
+        const float k = std::clamp(speedShare, 1.0f, 6.0f);
+        return std::pow(p, k);
+    }
+
+    [[nodiscard]] float jumpVertical(float p, float descentFraction)
+    {
+        // Clamp the knob so neither phase can vanish (no divide by zero and no
+        // instant rise/fall if it is set to 0 or 1).
+        const float descent = std::clamp(descentFraction, 0.05f, 0.95f);
+        const float apex = 1.0f - descent;
+
+        if (p <= apex)
+            return std::sin((kPi * 0.5f) * (p / apex)); // rise: 0 → 1, vertical takeoff
+
+        return std::cos((kPi * 0.5f) * ((p - apex) / descent)); // fall: 1 → 0, vertical landing
+    }
 
     // Drop: a quarter circle. Horizontal travel is sin(π/2·p) (fastest at the
     // ledge, zero at the landing); vertical travel is 1−cos(π/2·p) (starts
@@ -100,16 +149,16 @@ float MovementAnimationController::currentSegmentDuration() const
     case MoveSegmentKind::Climb:
     case MoveSegmentKind::GapJump:
     {
-        // Air time grows with the height difference, plus prep/recovery pauses.
-        const float perLevel =
-            static_cast<float>(std::abs(toHeight() - fromHeight())) *
-            Tuning::Movement::kHopDurationPerLevel;
-
-        const float baseFlight = Tuning::Movement::kHopDuration + perLevel;
+        // Air time is a fixed share of the time it takes to walk one flat
+        // tile. Height and span deliberately do not add time, so a leap onto a
+        // higher tile keeps the same snappy pace. Prep/recovery pauses are
+        // added on top.
+        const float flight =
+            Tuning::Movement::kWalkDuration * Tuning::Movement::kJumpWalkTimeFactor;
         const float prep = Tuning::Movement::kJumpPrepDuration;
         const float recovery = Tuning::Movement::kJumpRecoveryDuration;
 
-        return std::max(0.0001f, prep + baseFlight + recovery);
+        return std::max(0.0001f, prep + flight + recovery);
     }
 
     case MoveSegmentKind::Drop:
@@ -199,7 +248,9 @@ Vec2f MovementAnimationController::getVisualTilePos() const
                                   flightFraction(Tuning::Movement::kJumpPrepDuration,
                                                  Tuning::Movement::kJumpRecoveryDuration, segDur),
                                   Tuning::Movement::kJumpRecoveryDuration / segDur);
-        progress = f.inFlight ? jumpHorizontal(f.p) : f.p;
+        progress = f.inFlight
+                       ? jumpHorizontal(f.p, Tuning::Movement::kJumpLandingSpeedShare)
+                       : f.p;
         break;
     }
     default:
@@ -279,8 +330,12 @@ float MovementAnimationController::getVisualHeight() const
         // added on top of the interpolated ground so the sprite clears the
         // higher tile.
         const float p = f.p;
-        const float groundHeight = lerp(y0, y1, f.inFlight ? jumpHorizontal(p) : p);
-        const float arc = f.inFlight ? jumpVertical(p) : 0.0f;
+        const float groundHeight = lerp(
+            y0, y1,
+            f.inFlight
+                ? jumpHorizontal(p, Tuning::Movement::kJumpLandingSpeedShare)
+                : p);
+        const float arc = f.inFlight ? jumpVertical(p, Tuning::Movement::kJumpDescentFraction) : 0.0f;
         return groundHeight + jumpHeight * arc;
     }
     }
@@ -325,7 +380,10 @@ float MovementAnimationController::getCameraHeight() const
             flightFraction(Tuning::Movement::kJumpPrepDuration,
                            Tuning::Movement::kJumpRecoveryDuration, segDur),
             Tuning::Movement::kJumpRecoveryDuration / segDur);
-        return lerp(y0, y1, f.inFlight ? jumpHorizontal(f.p) : f.p);
+        return lerp(y0, y1,
+                    f.inFlight
+                        ? jumpHorizontal(f.p, Tuning::Movement::kJumpLandingSpeedShare)
+                        : f.p);
     }
 
     return lerp(y0, y1, t);

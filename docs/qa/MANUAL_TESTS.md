@@ -32,8 +32,13 @@ and describe what happened when you send feedback.
 ## Battle movement and action beats
 
 - [ ] Walk up a height step: the unit pauses briefly at the ledge, jumps a
-      semicircle-ish arc, and pauses again after landing. No hover, no edge,
-      and it clears the higher tile.
+      quick arch (airborne for about 150% of a walk step) that peaks late and
+      touches down while still moving forward (the landing is a slope, not a
+      vertical drop), then pauses again. It clears the higher tile and lands
+      exactly on it.
+- [ ] Jump a two-tile gap and climb two height levels: both leaps take the same
+      airborne time as a one-tile climb (they cover more ground, not more time)
+      and do not drag.
 - [ ] Step down a ledge: the unit pauses at the edge, drifts off it along a
       quarter circle, and settles vertically onto the destination tile, then
       pauses to recompose.

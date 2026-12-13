@@ -2079,7 +2079,8 @@ namespace
                     "drop did not end on the destination height");
         }
 
-        // CLIMB: prep pause → semicircle arc (vertical launch, curve at apex, vertical landing) → recovery pause.
+        // CLIMB: prep pause → asymmetric arc (vertical launch, late peak,
+        // forward diagonal touchdown) → recovery pause.
         {
             MovementAnimationController animation;
             animation.begin(&unit,
@@ -2088,8 +2089,8 @@ namespace
             require(std::abs(animation.getVisualHeight()) < 1e-4f,
                     "climb did not start at the origin height");
 
-            const float baseFlight = Tuning::Movement::kHopDuration +
-                                     Tuning::Movement::kHopDurationPerLevel;
+            const float baseFlight =
+                Tuning::Movement::kWalkDuration * Tuning::Movement::kJumpWalkTimeFactor;
             const float prep = Tuning::Movement::kJumpPrepDuration;
 
             // During prep: paused at ledge, no movement.
@@ -2108,13 +2109,28 @@ namespace
             require(animation.getVisualHeight() > 0.0f,
                     "climb did not leave the ground");
 
-            // Mid-flight (peak of semicircle): horizontal ~0.5, vertical at max.
+            // Mid-flight: still climbing; the arc peaks at
+            // 1 - kJumpDescentFraction, not at half-flight. Horizontal travel
+            // is p^kJumpLandingSpeedShare, so it is only a quarter across here.
             const float midFlight = prep + baseFlight * 0.5f;
             animation.update(midFlight - earlyFlight);
-            require(std::abs(animation.getVisualTilePos().x - 0.5f) < 0.05f,
-                    "climb horizontal not at midpoint at peak");
+            const float halfX =
+                std::pow(0.5f, Tuning::Movement::kJumpLandingSpeedShare);
+            require(std::abs(animation.getVisualTilePos().x - halfX) < 0.05f,
+                    "climb horizontal did not follow the eased curve");
             require(animation.getVisualHeight() > 1.0f,
-                    "climb did not clear the higher tile at peak");
+                    "climb did not clear the higher tile by half-flight");
+
+            // The peak sits late in the flight, so the drop onto the landing
+            // tile is short instead of a long slide down the arc.
+            const float apexP = 1.0f - Tuning::Movement::kJumpDescentFraction;
+            const float apexTime = prep + baseFlight * apexP;
+            animation.update(apexTime - midFlight);
+            require(animation.getVisualHeight() > 1.5f,
+                    "climb did not peak above the higher tile");
+            require(animation.getVisualTilePos().x >
+                        std::pow(apexP, Tuning::Movement::kJumpLandingSpeedShare) - 0.02f,
+                    "climb did not ride the eased curve to the late peak");
 
             // Sample the rest of flight + recovery: must land exactly, camera ignores arc.
             float maxHeight = animation.getVisualHeight();
@@ -2134,6 +2150,28 @@ namespace
                     "camera followed the climb arc");
         }
 
+        // CLIMB touchdown keeps horizontal momentum: the final 1% of the flight
+        // still covers ~2% of the jump (p²), so the unit lands on a slope
+        // instead of dropping vertically onto the tile.
+        {
+            MovementAnimationController animation;
+            animation.begin(&unit,
+                            {MoveSegment{Vec2i{0, 0}, Vec2i{1, 0}, MoveSegmentKind::Climb}},
+                            {0, 1}, []() {});
+            const float flight =
+                Tuning::Movement::kWalkDuration * Tuning::Movement::kJumpWalkTimeFactor;
+            const float prep = Tuning::Movement::kJumpPrepDuration;
+
+            animation.update(prep + flight * 0.99f);
+            const float nearX = animation.getVisualTilePos().x;
+            const float nearHeight = animation.getVisualHeight();
+            animation.update(flight * 0.01f); // reach the end of the flight
+            require(animation.getVisualTilePos().x - nearX > 0.01f,
+                    "climb lost horizontal momentum at touchdown (vertical drop)");
+            require(animation.getVisualHeight() < nearHeight,
+                    "climb rose instead of descending into touchdown");
+        }
+
         // WALK_FLAT: no vertical motion at all.
         {
             MovementAnimationController animation;
@@ -2151,13 +2189,15 @@ namespace
                     "flat walk ended at the wrong height");
         }
 
-        // GAP_JUMP: prep pause → semicircle arc over two tiles → recovery pause.
+        // GAP_JUMP: prep pause → asymmetric arc over two tiles → recovery pause.
         {
             MovementAnimationController animation;
             animation.begin(&unit,
                             {MoveSegment{Vec2i{0, 0}, Vec2i{2, 0}, MoveSegmentKind::GapJump}},
                             {5, 5}, []() {});
-            const float baseFlight = Tuning::Movement::kHopDuration; // no height diff for gap jump
+            const float baseFlight =
+                Tuning::Movement::kWalkDuration *
+                Tuning::Movement::kJumpWalkTimeFactor; // same air time as a climb
             const float prep = Tuning::Movement::kJumpPrepDuration;
 
             // During prep: paused.
@@ -2167,14 +2207,16 @@ namespace
             require(std::abs(animation.getVisualHeight() - 5.0f) < 1e-4f,
                     "gap jump moved vertically during prep");
 
-            // Mid-flight (peak of semicircle): horizontal midpoint (x=1), vertical peak.
-            const float midFlight = prep + baseFlight * 0.5f;
-            animation.update(midFlight - prep * 0.5f);
-            require(std::abs(animation.getVisualTilePos().x - 1.0f) < 0.02f,
-                    "gap jump did not reach the midpoint at half-flight");
+            // The hump peaks at 1 - kJumpDescentFraction of the flight (past
+            // the midpoint), so the drop onto the landing tile is short.
+            const float apexP = 1.0f - Tuning::Movement::kJumpDescentFraction;
+            const float apexTime = prep + baseFlight * apexP;
+            animation.update(apexTime - prep * 0.5f);
+            require(animation.getVisualTilePos().x > 1.0f,
+                    "gap jump peaked before reaching the midpoint");
             require(std::abs(animation.getVisualHeight() -
-                            (5.0f + Tuning::Movement::kJumpArcHeight)) < 0.02f,
-                    "gap jump did not peak at half-flight");
+                             (5.0f + Tuning::Movement::kJumpArcHeight)) < 0.02f,
+                    "gap jump did not peak at the configured apex");
 
             // Run to completion (flight + recovery).
             float maxHeight = animation.getVisualHeight();
@@ -2191,6 +2233,45 @@ namespace
             require(maxCameraHeight <= 5.0001f, "camera followed the gap jump arc");
             require(std::abs(animation.getVisualHeight() - 5.0f) < 1e-4f,
                     "gap jump did not end on the destination height");
+        }
+
+        // JUMP DURATION: air time is 150% of a flat-tile walk and does not grow
+        // with the height climbed or with the width of the gap; the prep and
+        // recovery pauses are added on top.
+        {
+            const auto totalDuration = [&](MoveSegment segment, int from, int to)
+            {
+                MovementAnimationController animation;
+                animation.begin(&unit, {segment}, {from, to}, []() {});
+
+                float elapsed = 0.0f;
+                constexpr float kStep = 1.0f / 1000.0f;
+                while (animation.isAnimating() && elapsed < 5.0f)
+                {
+                    animation.update(kStep);
+                    elapsed += kStep;
+                }
+                return elapsed;
+            };
+
+            const float expected =
+                Tuning::Movement::kJumpPrepDuration +
+                Tuning::Movement::kWalkDuration * Tuning::Movement::kJumpWalkTimeFactor +
+                Tuning::Movement::kJumpRecoveryDuration;
+
+            const float climb = totalDuration(
+                MoveSegment{Vec2i{0, 0}, Vec2i{1, 0}, MoveSegmentKind::Climb}, 0, 1);
+            const float highClimb = totalDuration(
+                MoveSegment{Vec2i{0, 0}, Vec2i{1, 0}, MoveSegmentKind::Climb}, 0, 3);
+            const float gapJump = totalDuration(
+                MoveSegment{Vec2i{0, 0}, Vec2i{2, 0}, MoveSegmentKind::GapJump}, 5, 5);
+
+            require(std::abs(climb - expected) < 0.002f,
+                    "climb is not 150% of a flat-tile walk plus the pauses");
+            require(std::abs(highClimb - climb) < 0.002f,
+                    "climbing higher slowed the jump");
+            require(std::abs(gapJump - climb) < 0.002f,
+                    "gap jump air time differs from a one-tile climb");
         }
     }
 
